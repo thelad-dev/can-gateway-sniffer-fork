@@ -29,21 +29,11 @@ OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTE
 #include <stdbool.h>
 
 #include "osal.h"
-#include "resmgmt.h"
-#include "hw_cpm.h"
-#include "hw_gpio.h"
-#include "hw_watchdog.h"
-#include "sys_clock_mgr.h"
-#include "sys_power_mgr.h"
 
-#include "hw_wkup.h"
-
-#include "ad_spi.h"
-
-#include "platform_devices.h"
 #include "drv_canfdspi_api.h"
 #include "drv_canfdspi_register.h"
 #include "can_ids.h"
+#include "runtime_api.h"
 #include "vehicle_state.h"
 
 #define WHEEL_BUTTON_ASTERISK         0x21
@@ -105,7 +95,6 @@ uint8_t IglaValetCmdData[2][CAN_DLC_8];
 CAN_RX_MSGOBJ rxheader;
 uint8_t rxdata[MAX_DATA_BYTES];
 
-bool dk_hw_int_detected(void);
 bool console_initialized = false;
 bool last_ignition_status = false;
 bool need_send_once_at_boot_up = true;
@@ -675,7 +664,7 @@ void process_rx_data()
 }
 
 void handle_spi_interrupt(){
-        while (dk_hw_int_detected()) { // Check if more interrupts are still pending, need to serve all in order for
+        while (runtime_int_detected()) { // Check if more interrupts are still pending, need to serve all in order for
                                        // the pin get high and trigger again
                 DRV_CANFDSPI_ReadByteArray(DRV_CANFDSPI_INDEX_0, cREGADDR_CiVEC, rxdata, 4 * 6);
                 if (0) {

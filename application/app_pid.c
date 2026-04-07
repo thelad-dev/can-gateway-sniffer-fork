@@ -24,26 +24,15 @@ OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTE
  ****************************************************************************************
  */
 
-#include <string.h>
-#include <stdio.h>
 #include <stdbool.h>
+#include <stdio.h>
+#include <string.h>
 
 #include "osal.h"
-#include "resmgmt.h"
-#include "hw_cpm.h"
-#include "hw_gpio.h"
-#include "hw_watchdog.h"
-#include "sys_clock_mgr.h"
-#include "sys_power_mgr.h"
-
-#include "hw_wkup.h"
-
-#include "ad_spi.h"
-
-#include "platform_devices.h"
 #include "drv_canfdspi_api.h"
 #include "drv_canfdspi_register.h"
 #include "can_ids.h"
+#include "runtime_api.h"
 #include "vehicle_state.h"
 
 #define MCP1_SPI_INDEX          1
@@ -98,7 +87,6 @@ uint8_t pid_req_data[CAN_DLC_8];
 
 OS_TIMER pid_timer;
 
-bool dk_hw_int2_detected(void);
 int ee_printf(const char *fmt, ...);
 #define printf ee_printf
 
@@ -318,7 +306,7 @@ void process_rx2_data()
 }
 
 void handle_spi2_interrupt(){
-        while (dk_hw_int2_detected()) { // Check if more interrupts are still pending, need to serve all in order for
+        while (runtime_int2_detected()) { // Check if more interrupts are still pending, need to serve all in order for
                                        // the pin get high and trigger again
                 DRV_CANFDSPI_ReadByteArray(DRV_CANFDSPI_INDEX_1, cREGADDR_CiVEC, rxdata2, 4 * 6);
                 if (0) {
