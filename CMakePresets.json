@@ -1,0 +1,34 @@
+{
+  "version": 6,
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 20,
+    "patch": 0
+  },
+  "configurePresets": [
+    {
+      "name": "arm-release",
+      "displayName": "ARM Release (Unix Makefiles)",
+      "description": "Cross-compile firmware without Ninja",
+      "generator": "Unix Makefiles",
+      "binaryDir": "${sourceDir}/build/arm-release",
+      "cacheVariables": {
+        "CMAKE_TOOLCHAIN_FILE": "${sourceDir}/Toolchain-DA1469x.cmake",
+        "CMAKE_BUILD_TYPE": "Release",
+        "SDK_VERSION": "SDK_10.0.10.118",
+        "ROOT_PATH": "${sourceDir}"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "arm-release",
+      "displayName": "Build ARM Release",
+      "configurePreset": "arm-release",
+      "targets": [
+        "install"
+      ],
+      "jobs": 4
+    }
+  ]
+}

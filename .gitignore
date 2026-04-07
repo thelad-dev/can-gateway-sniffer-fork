@@ -1,3 +1,7 @@
+build
 DA1469x-BUILD
 SDK_10.0.10.118
 .DS_Store
+webapp/**/node_modules
+webapp/**/dist
+webapp/frontend/tsconfig.tsbuildinfo

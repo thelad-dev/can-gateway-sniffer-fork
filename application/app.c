@@ -34,6 +34,7 @@ OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTE
 #include "drv_canfdspi_register.h"
 #include "can_ids.h"
 #include "runtime_api.h"
+#include "can_bus_api.h"
 #include "vehicle_state.h"
 
 #define WHEEL_BUTTON_ASTERISK         0x21
@@ -66,6 +67,7 @@ uint32_t last_console_button_stamp = 0;
 #define MCP0_TX_PRINT_FIFO      CAN_FIFO_CH1
 #define MCP0_IGLA_TX_FIFO       CAN_FIFO_CH2
 #define MCP0_RX_FIFO            CAN_FIFO_CH3
+#define MCP0_BUS_INDEX          MCP0_SPI_INDEX
 
 #define VC_PRINT_MAX_LEN        21
 
@@ -110,7 +112,7 @@ void igla_deactivate_cb(OS_TIMER pxTime);
 
 static void mcp0_transmit(uint8_t tx_fifo, CAN_TX_MSGOBJ *header, uint8_t *payload)
 {
-        DRV_CANFDSPI_TransmitChannelLoad(MCP0_SPI_INDEX, tx_fifo, header, payload, CAN_DLC_8, true);
+        can_bus_transmit_channel_load(MCP0_BUS_INDEX, tx_fifo, header, payload, CAN_DLC_8, true);
 }
 
 static void set_drive_select_clicks_from_mode(uint8_t mode)
@@ -348,11 +350,11 @@ void APP_CANFDSPI_Init()
         IglaValetCmdData[0][0] = 0x02; // Driver door up
 
         // Reset device
-        DRV_CANFDSPI_Reset(DRV_CANFDSPI_INDEX_0);
+        can_bus_reset(MCP0_BUS_INDEX);
 
         // Enable ECC and initialize RAM
-        DRV_CANFDSPI_EccEnable(DRV_CANFDSPI_INDEX_0);
-        DRV_CANFDSPI_RamInit(DRV_CANFDSPI_INDEX_0, 0xff);
+        can_bus_enable_ecc(MCP0_BUS_INDEX);
+        can_bus_init_ram(MCP0_BUS_INDEX, 0xff);
 
         // Configure device
         CAN_CONFIG config;
@@ -360,7 +362,7 @@ void APP_CANFDSPI_Init()
         config.TXQEnable = 1;
         config.TxBandWidthSharing = 0xF; // Delay between two consecutive transmissions (in arbitration bit times)
                                          // 4096 bit = 8msec
-        DRV_CANFDSPI_Configure(DRV_CANFDSPI_INDEX_0, &config);
+        can_bus_configure(MCP0_BUS_INDEX, &config);
 
         // Regarding RAM calculation: FIFO_size * (DLC + ~10bytes overhead)
         // Currently 18*(8+31+31+31) = 1818 byes out of max 2048
@@ -369,33 +371,33 @@ void APP_CANFDSPI_Init()
         // APP_IGLA_TX_FIFO all igla deactivation commands, sequence matters
         // Setup TX QUEUE
         CAN_TX_QUEUE_CONFIG qconfig;
-        DRV_CANFDSPI_TransmitQueueConfigureObjectReset(&qconfig);
+        can_bus_transmit_queue_configure_object_reset(&qconfig);
         qconfig.FifoSize = 8;
         qconfig.PayLoadSize = CAN_PLSIZE_8;
         qconfig.TxPriority = 1;
-        DRV_CANFDSPI_TransmitQueueConfigure(DRV_CANFDSPI_INDEX_0, &qconfig);
+        can_bus_transmit_queue_configure(MCP0_BUS_INDEX, &qconfig);
 
         // Setup TX FIFO
         CAN_TX_FIFO_CONFIG txConfig;
-        DRV_CANFDSPI_TransmitChannelConfigureObjectReset(&txConfig);
+        can_bus_transmit_channel_configure_object_reset(&txConfig);
         txConfig.FifoSize = 31;
         txConfig.PayLoadSize = CAN_PLSIZE_8;
         txConfig.TxPriority = 3;
-        DRV_CANFDSPI_TransmitChannelConfigure(DRV_CANFDSPI_INDEX_0, APP_TX_PRINT_FIFO, &txConfig);
+        can_bus_transmit_channel_configure(MCP0_BUS_INDEX, APP_TX_PRINT_FIFO, &txConfig);
 
-        DRV_CANFDSPI_TransmitChannelConfigureObjectReset(&txConfig);
+        can_bus_transmit_channel_configure_object_reset(&txConfig);
         txConfig.FifoSize = 31;
         txConfig.PayLoadSize = CAN_PLSIZE_8;
         txConfig.TxPriority = 2;
-        DRV_CANFDSPI_TransmitChannelConfigure(DRV_CANFDSPI_INDEX_0, APP_IGLA_TX_FIFO, &txConfig);
+        can_bus_transmit_channel_configure(MCP0_BUS_INDEX, APP_IGLA_TX_FIFO, &txConfig);
 
         // Setup RX FIFO
         CAN_RX_FIFO_CONFIG rxConfig;
-        DRV_CANFDSPI_ReceiveChannelConfigureObjectReset(&rxConfig);
+        can_bus_receive_channel_configure_object_reset(&rxConfig);
         rxConfig.FifoSize = 31;
         rxConfig.PayLoadSize = CAN_PLSIZE_8;
 
-        DRV_CANFDSPI_ReceiveChannelConfigure(DRV_CANFDSPI_INDEX_0, APP_RX_FIFO, &rxConfig);
+        can_bus_receive_channel_configure(MCP0_BUS_INDEX, APP_RX_FIFO, &rxConfig);
         //DRV_CANFDSPI_ReceiveChannelConfigure(DRV_CANFDSPI_INDEX_0, APP_RX_FIFO + 1, &rxConfig);
         //DRV_CANFDSPI_ReceiveChannelConfigure(DRV_CANFDSPI_INDEX_0, APP_RX_FIFO + 2, &rxConfig);
         //DRV_CANFDSPI_ReceiveChannelConfigure(DRV_CANFDSPI_INDEX_0, APP_RX_FIFO + 3, &rxConfig);
@@ -409,99 +411,99 @@ void APP_CANFDSPI_Init()
         fObj.bF.EID = 0x00;
         fObj.bF.EXIDE = 0;
 
-        DRV_CANFDSPI_FilterObjectConfigure(DRV_CANFDSPI_INDEX_0, CAN_FILTER0, &fObj.bF);
+        can_bus_filter_object_configure(MCP0_BUS_INDEX, CAN_FILTER0, &fObj.bF);
 
         fObj.word = 0;
         fObj.bF.SID = DRIVE_SELECT_STATUS_CAN_ID;
         fObj.bF.EID = 0x00;
         fObj.bF.EXIDE = 0;
 
-        DRV_CANFDSPI_FilterObjectConfigure(DRV_CANFDSPI_INDEX_0, CAN_FILTER1, &fObj.bF);
+        can_bus_filter_object_configure(MCP0_BUS_INDEX, CAN_FILTER1, &fObj.bF);
 
         fObj.word = 0;
         fObj.bF.SID = WHEEL_BUTTON_CAN_ID;
         fObj.bF.EID = 0x00;
         fObj.bF.EXIDE = 0;
 
-        DRV_CANFDSPI_FilterObjectConfigure(DRV_CANFDSPI_INDEX_0, CAN_FILTER2, &fObj.bF);
+        can_bus_filter_object_configure(MCP0_BUS_INDEX, CAN_FILTER2, &fObj.bF);
 
         fObj.word = 0;
         fObj.bF.SID = MIRROR_KNOB_CAN_ID;
         fObj.bF.EID = 0x00;
         fObj.bF.EXIDE = 0;
 
-        DRV_CANFDSPI_FilterObjectConfigure(DRV_CANFDSPI_INDEX_0, CAN_FILTER4, &fObj.bF);
+        can_bus_filter_object_configure(MCP0_BUS_INDEX, CAN_FILTER4, &fObj.bF);
 
         fObj.word = 0;
         fObj.bF.SID = TEMP_PID_CAN_ID;
         fObj.bF.EID = 0x00;
         fObj.bF.EXIDE = 0;
 
-        DRV_CANFDSPI_FilterObjectConfigure(DRV_CANFDSPI_INDEX_0, CAN_FILTER5, &fObj.bF);
+        can_bus_filter_object_configure(MCP0_BUS_INDEX, CAN_FILTER5, &fObj.bF);
 
         fObj.bF.SID = (VC_FIELD_CAN_ID >> 18) & 0x7FF;
         fObj.bF.EID = VC_FIELD_CAN_ID & 0x7FFFF;
         fObj.bF.EXIDE = 1;
 
-        DRV_CANFDSPI_FilterObjectConfigure(DRV_CANFDSPI_INDEX_0, CAN_FILTER3, &fObj.bF);
+        can_bus_filter_object_configure(MCP0_BUS_INDEX, CAN_FILTER3, &fObj.bF);
 
         // Setup RX Mask
         mObj.word = 0;
         mObj.bF.MSID = 0x7FF;
         mObj.bF.MIDE = 1; // Only allow standard IDs
         mObj.bF.MEID = 0x0;
-        DRV_CANFDSPI_FilterMaskConfigure(DRV_CANFDSPI_INDEX_0, CAN_FILTER0, &mObj.bF);
-        DRV_CANFDSPI_FilterMaskConfigure(DRV_CANFDSPI_INDEX_0, CAN_FILTER1, &mObj.bF);
-        DRV_CANFDSPI_FilterMaskConfigure(DRV_CANFDSPI_INDEX_0, CAN_FILTER2, &mObj.bF);
-        DRV_CANFDSPI_FilterMaskConfigure(DRV_CANFDSPI_INDEX_0, CAN_FILTER4, &mObj.bF);
-        DRV_CANFDSPI_FilterMaskConfigure(DRV_CANFDSPI_INDEX_0, CAN_FILTER5, &mObj.bF);
+        can_bus_filter_mask_configure(MCP0_BUS_INDEX, CAN_FILTER0, &mObj.bF);
+        can_bus_filter_mask_configure(MCP0_BUS_INDEX, CAN_FILTER1, &mObj.bF);
+        can_bus_filter_mask_configure(MCP0_BUS_INDEX, CAN_FILTER2, &mObj.bF);
+        can_bus_filter_mask_configure(MCP0_BUS_INDEX, CAN_FILTER4, &mObj.bF);
+        can_bus_filter_mask_configure(MCP0_BUS_INDEX, CAN_FILTER5, &mObj.bF);
 
         mObj.word = 0x1FFFFFFF;
         mObj.bF.MIDE = 1;
 
-        DRV_CANFDSPI_FilterMaskConfigure(DRV_CANFDSPI_INDEX_0, CAN_FILTER3, &mObj.bF);
+        can_bus_filter_mask_configure(MCP0_BUS_INDEX, CAN_FILTER3, &mObj.bF);
 
         // Link FIFO and Filter
-        DRV_CANFDSPI_FilterToFifoLink(DRV_CANFDSPI_INDEX_0, CAN_FILTER0, APP_RX_FIFO, true);
-        DRV_CANFDSPI_FilterToFifoLink(DRV_CANFDSPI_INDEX_0, CAN_FILTER1, APP_RX_FIFO, true);
-        DRV_CANFDSPI_FilterToFifoLink(DRV_CANFDSPI_INDEX_0, CAN_FILTER2, APP_RX_FIFO, true);
-        DRV_CANFDSPI_FilterToFifoLink(DRV_CANFDSPI_INDEX_0, CAN_FILTER3, APP_RX_FIFO, true);
-        DRV_CANFDSPI_FilterToFifoLink(DRV_CANFDSPI_INDEX_0, CAN_FILTER4, APP_RX_FIFO, true);
-        DRV_CANFDSPI_FilterToFifoLink(DRV_CANFDSPI_INDEX_0, CAN_FILTER5, APP_RX_FIFO, true);
+        can_bus_filter_to_fifo_link(MCP0_BUS_INDEX, CAN_FILTER0, APP_RX_FIFO, true);
+        can_bus_filter_to_fifo_link(MCP0_BUS_INDEX, CAN_FILTER1, APP_RX_FIFO, true);
+        can_bus_filter_to_fifo_link(MCP0_BUS_INDEX, CAN_FILTER2, APP_RX_FIFO, true);
+        can_bus_filter_to_fifo_link(MCP0_BUS_INDEX, CAN_FILTER3, APP_RX_FIFO, true);
+        can_bus_filter_to_fifo_link(MCP0_BUS_INDEX, CAN_FILTER4, APP_RX_FIFO, true);
+        can_bus_filter_to_fifo_link(MCP0_BUS_INDEX, CAN_FILTER5, APP_RX_FIFO, true);
 
         //DRV_CANFDSPI_FilterToFifoLink(DRV_CANFDSPI_INDEX_0, CAN_FILTER1, APP_RX_FIFO + 1, true);
 
         // Setup Bit Time
-        DRV_CANFDSPI_BitTimeConfigure(DRV_CANFDSPI_INDEX_0, CAN_500K_2M, CAN_SSP_MODE_AUTO, CAN_SYSCLK_40M);
+        can_bus_bit_time_configure(MCP0_BUS_INDEX, CAN_500K_2M, CAN_SSP_MODE_AUTO, CAN_SYSCLK_40M);
 
         // Setup Transmit and Receive Interrupts
-        DRV_CANFDSPI_GpioModeConfigure(DRV_CANFDSPI_INDEX_0, GPIO_MODE_INT, GPIO_MODE_INT);
+        can_bus_gpio_mode_configure(MCP0_BUS_INDEX, GPIO_MODE_INT, GPIO_MODE_INT);
 
         // DRV_CANFDSPI_TransmitChannelEventEnable(DRV_CANFDSPI_INDEX_0, APP_TX_FIFO, CAN_TX_FIFO_NOT_FULL_EVENT);
-        DRV_CANFDSPI_ReceiveChannelEventEnable(DRV_CANFDSPI_INDEX_0, APP_RX_FIFO, CAN_RX_FIFO_NOT_EMPTY_EVENT);
+        can_bus_receive_channel_event_enable(MCP0_BUS_INDEX, APP_RX_FIFO, CAN_RX_FIFO_NOT_EMPTY_EVENT);
         //DRV_CANFDSPI_ReceiveChannelEventEnable(DRV_CANFDSPI_INDEX_0, APP_RX_FIFO + 1, CAN_RX_FIFO_NOT_EMPTY_EVENT);
         //DRV_CANFDSPI_ModuleEventEnable(DRV_CANFDSPI_INDEX_0, CAN_TX_EVENT | CAN_RX_EVENT);
-        DRV_CANFDSPI_ModuleEventEnable(DRV_CANFDSPI_INDEX_0, CAN_RX_EVENT);
+        can_bus_module_event_enable(MCP0_BUS_INDEX, CAN_RX_EVENT);
 
         // Select Normal Mode
-        DRV_CANFDSPI_OperationModeSelect(DRV_CANFDSPI_INDEX_0, CAN_CLASSIC_MODE);
+        can_bus_operation_mode_select(MCP0_BUS_INDEX, CAN_CLASSIC_MODE);
         // DRV_CANFDSPI_OperationModeSelect(DRV_CANFDSPI_INDEX_0, CAN_NORMAL_MODE);
 
-        DRV_CANFDSPI_ModuleEventClear(DRV_CANFDSPI_INDEX_0, CAN_ALL_EVENTS);
+        can_bus_module_event_clear(MCP0_BUS_INDEX, CAN_ALL_EVENTS);
 
         if (0) { // SPI sanity test
                 uint8_t txd[16] = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16 };
                 uint8_t rxd[32];
-                DRV_CANFDSPI_ReadByteArray(DRV_CANFDSPI_INDEX_0, cREGADDR_DEVID, rxd, 4);
+                can_bus_read_byte_array(MCP0_BUS_INDEX, cREGADDR_DEVID, rxd, 4);
                 OS_DELAY(OS_MS_2_TICKS(10));
 
-                DRV_CANFDSPI_WriteByteArray(DRV_CANFDSPI_INDEX_0, cRAMADDR_START, txd, 16);
-                DRV_CANFDSPI_ReadByteArray(DRV_CANFDSPI_INDEX_0, cRAMADDR_START, rxd, 16);
+                can_bus_write_byte_array(MCP0_BUS_INDEX, cRAMADDR_START, txd, 16);
+                can_bus_read_byte_array(MCP0_BUS_INDEX, cRAMADDR_START, rxd, 16);
                 printf("RAM RXD: %d,%d,%d,%d, %d,%d,%d,%d \r\n",rxd[0],rxd[1],rxd[2],rxd[3], rxd[4],rxd[5],rxd[6],rxd[7]);
                 OS_DELAY(OS_MS_2_TICKS(10));
 
-                DRV_CANFDSPI_WriteByteArray(DRV_CANFDSPI_INDEX_0, cREGADDR_CiFLTOBJ, txd, 16);
-                DRV_CANFDSPI_ReadByteArray(DRV_CANFDSPI_INDEX_0, cREGADDR_CiFLTOBJ, rxd, 16);
+                can_bus_write_byte_array(MCP0_BUS_INDEX, cREGADDR_CiFLTOBJ, txd, 16);
+                can_bus_read_byte_array(MCP0_BUS_INDEX, cREGADDR_CiFLTOBJ, rxd, 16);
                 printf("REG RXD: %d,%d,%d,%d, %d,%d,%d,%d\r\n",rxd[0],rxd[1],rxd[2],rxd[3], rxd[4],rxd[5],rxd[6],rxd[7]);
                 OS_DELAY(OS_MS_2_TICKS(10));
         }
@@ -666,7 +668,7 @@ void process_rx_data()
 void handle_spi_interrupt(){
         while (runtime_int_detected()) { // Check if more interrupts are still pending, need to serve all in order for
                                        // the pin get high and trigger again
-                DRV_CANFDSPI_ReadByteArray(DRV_CANFDSPI_INDEX_0, cREGADDR_CiVEC, rxdata, 4 * 6);
+                can_bus_read_byte_array(MCP0_BUS_INDEX, cREGADDR_CiVEC, rxdata, 4 * 6);
                 if (0) {
                         printf("CiVEC    0x%02X%02X%02X%02X\r\n", rxdata[3], rxdata[2], rxdata[1], rxdata[0]);
                         printf("CiINT    0x%02X%02X%02X%02X\r\n", rxdata[7], rxdata[6], rxdata[5], rxdata[4]);
@@ -680,9 +682,9 @@ void handle_spi_interrupt(){
 
                 uint8_t rx_channel = rxdata[3] & 0x1F; // This is CiVEC RXCODE byte
                 if (rx_channel) {
-                        DRV_CANFDSPI_ReceiveChannelEventGet(DRV_CANFDSPI_INDEX_0, rx_channel, &rxFlags);
+                        can_bus_receive_channel_event_get(MCP0_BUS_INDEX, rx_channel, &rxFlags);
                         if (rxFlags & CAN_RX_FIFO_NOT_EMPTY_EVENT) {
-                                DRV_CANFDSPI_ReceiveMessageGet(DRV_CANFDSPI_INDEX_0, rx_channel, &rxheader, rxdata, CAN_DLC_8);
+                                can_bus_receive_message_get(MCP0_BUS_INDEX, rx_channel, &rxheader, rxdata, CAN_DLC_8);
                                 process_rx_data();
                         }
                         //TODO: Need to handle other events
