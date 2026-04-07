@@ -36,7 +36,6 @@ OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTE
 #include "sys_clock_mgr.h"
 #include "sys_power_mgr.h"
 
-#include "hw_gpio.h"
 #include "hw_wkup.h"
 
 #include "ad_spi.h"
@@ -44,28 +43,22 @@ OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTE
 #include "platform_devices.h"
 #include "drv_canfdspi_api.h"
 #include "drv_canfdspi_register.h"
-
-#define WHEEL_BUTTON_CAN_ID           0x5BF
-#define DRIVE_SELECT_STATUS_CAN_ID    0x386
-#define TEMP_PID_CAN_ID               0x640
-#define CONSOLE_BUTTON_CAN_ID         0x65A
-#define MIRROR_KNOB_CAN_ID            0x6AE
-#define WINDOW_CAN_ID                 0x185
-#define VC_FIELD_CAN_ID               0x17333211
+#include "can_ids.h"
+#include "vehicle_state.h"
 
 #define WHEEL_BUTTON_ASTERISK         0x21
 #define WHEEL_BUTTON_OK               0x08
 #define WHEEL_BUTTON_VIEW             0x23
 
-bool trigger_start_stop = 0;
-bool trigger_drive_select_efficiency = 0;
-bool trigger_drive_select_dynamic = 0;
-bool trigger_drive_select_auto = 0;
+bool trigger_start_stop = false;
+bool trigger_drive_select_efficiency = false;
+bool trigger_drive_select_dynamic = false;
+bool trigger_drive_select_auto = false;
 
-//bool alarm_activated = 0;
-bool knob_left_long_press = 0;
+//bool alarm_activated = false;
+bool knob_left_long_press = false;
 //bool knob_right_long_press = 0;
-bool igla_valet_mode = 0;
+bool igla_valet_mode = false;
 
 uint8_t drive_select_efficiency_clicks = 0;
 uint8_t drive_select_dynamic_clicks = 0;
@@ -73,29 +66,16 @@ uint8_t drive_select_auto_clicks = 0;
 
 uint32_t last_console_button_stamp = 0;
 
-extern float engine_load;
-extern uint8_t  coolant_temp;
-extern uint8_t  air_temp;
-extern uint8_t  oil_temp;
-extern uint32_t rpm;
-extern uint8_t  speed;
-extern float throttle;
-extern uint32_t time;
-extern float fuel;
-extern uint32_t fuel_rate;
-extern float battery_flt;
-extern uint32_t odometer;
-
 //#define SCREEN_0        0x0
 //#define SCREEN_1        0x1
 //#define SCREEN_EMPTY    0xFF
 //uint8_t vc_screen_num = SCREEN_EMPTY;
 
-#define DRV_CANFDSPI_INDEX_0    0
-#define APP_TX_QUEUE            CAN_FIFO_CH0
-#define APP_TX_PRINT_FIFO       CAN_FIFO_CH1
-#define APP_IGLA_TX_FIFO        CAN_FIFO_CH2
-#define APP_RX_FIFO             CAN_FIFO_CH3
+#define MCP0_SPI_INDEX          0
+#define MCP0_TX_QUEUE           CAN_FIFO_CH0
+#define MCP0_TX_PRINT_FIFO      CAN_FIFO_CH1
+#define MCP0_IGLA_TX_FIFO       CAN_FIFO_CH2
+#define MCP0_RX_FIFO            CAN_FIFO_CH3
 
 #define VC_PRINT_MAX_LEN        21
 
@@ -126,9 +106,9 @@ CAN_RX_MSGOBJ rxheader;
 uint8_t rxdata[MAX_DATA_BYTES];
 
 bool dk_hw_int_detected(void);
-bool console_initialized = 0;
-bool last_ignition_status = 0;
-bool need_send_once_at_boot_up = 1;
+bool console_initialized = false;
+bool last_ignition_status = false;
+bool need_send_once_at_boot_up = true;
 static OS_TIMER app_timer, print_timer, igla_timer;
 extern OS_TIMER pid_timer;
 
@@ -139,22 +119,77 @@ void app_timer_cb(OS_TIMER pxTime);
 void print_timer_cb(OS_TIMER pxTime);
 void igla_deactivate_cb(OS_TIMER pxTime);
 
+static void mcp0_transmit(uint8_t tx_fifo, CAN_TX_MSGOBJ *header, uint8_t *payload)
+{
+        DRV_CANFDSPI_TransmitChannelLoad(MCP0_SPI_INDEX, tx_fifo, header, payload, CAN_DLC_8, true);
+}
+
+static void set_drive_select_clicks_from_mode(uint8_t mode)
+{
+        switch (mode) {
+        case 0x30: // Dynamic
+                drive_select_efficiency_clicks = 3;
+                drive_select_dynamic_clicks = 0;
+                drive_select_auto_clicks = 5;
+                break;
+        case 0x20: // Auto
+                drive_select_efficiency_clicks = 4;
+                drive_select_dynamic_clicks = 1;
+                drive_select_auto_clicks = 0;
+                break;
+        case 0x70: // Individual
+                drive_select_efficiency_clicks = 2;
+                drive_select_dynamic_clicks = 5;
+                drive_select_auto_clicks = 4;
+                break;
+        case 0x90: // OffRoad
+                drive_select_efficiency_clicks = 1;
+                drive_select_dynamic_clicks = 4;
+                drive_select_auto_clicks = 3;
+                break;
+        case 0x50: // Efficiency
+                drive_select_efficiency_clicks = 0;
+                drive_select_dynamic_clicks = 3;
+                drive_select_auto_clicks = 2;
+                break;
+        case 0x10: // Comfort
+                drive_select_efficiency_clicks = 5;
+                drive_select_dynamic_clicks = 2;
+                drive_select_auto_clicks = 1;
+                break;
+        default:
+                break;
+        }
+}
+
+static void transmit_igla_valet_pattern(uint8_t repeat_count)
+{
+        for (uint8_t i = 0; i < repeat_count; i++) {
+                for (uint8_t j = 0; j < 3; j++) {
+                        mcp0_transmit(MCP0_IGLA_TX_FIFO, &txIglaValetCmdHeader, &IglaValetCmdData[0][0]);
+                }
+                for (uint8_t j = 0; j < 3; j++) {
+                        mcp0_transmit(MCP0_IGLA_TX_FIFO, &txIglaValetCmdHeader, &IglaValetCmdData[1][0]);
+                }
+        }
+}
+
 void app_timer_cb_exec()
 {
-        trigger_start_stop = 0;
+        trigger_start_stop = false;
         // Even clicks == 0 , it will still send. The case after Q3 cold boot,  even at the same state trigger again
         if(drive_select_efficiency_clicks){
             drive_select_efficiency_clicks--;
             // If there are no more needed clicks left, then disable further sends
             if(drive_select_efficiency_clicks==0)
-                trigger_drive_select_efficiency = 0;
+                trigger_drive_select_efficiency = false;
         }
         // Even clicks == 0 , it will still send. The case after Q3 cold boot,  even at the same state trigger again
         if(drive_select_dynamic_clicks){
                drive_select_dynamic_clicks--;
                // If there are no more needed clicks left, then disable further sends
                if(drive_select_dynamic_clicks==0)
-                   trigger_drive_select_dynamic = 0;
+                   trigger_drive_select_dynamic = false;
         }
 
         // Even clicks == 0 , it will still send. The case after Q3 cold boot,  even at the same state trigger again
@@ -162,90 +197,55 @@ void app_timer_cb_exec()
                drive_select_auto_clicks--;
                // If there are no more needed clicks left, then disable further sends
                if(drive_select_auto_clicks==0)
-                   trigger_drive_select_auto = 0;
+                   trigger_drive_select_auto = false;
         }
 
-        DRV_CANFDSPI_TransmitChannelLoad(DRV_CANFDSPI_INDEX_0, APP_TX_QUEUE, &txConsoleButtonHeader, txConsoleButtonData, CAN_DLC_8, true);
+        mcp0_transmit(MCP0_TX_QUEUE, &txConsoleButtonHeader, txConsoleButtonData);
         printf("Button pressed!\r\n");
 }
 
 void print_timer_cb_exec() // Update virtual cockpit with last printf string
 {
-        DRV_CANFDSPI_TransmitChannelLoad(DRV_CANFDSPI_INDEX_0, APP_TX_PRINT_FIFO, &txVCprintHeader, &txVCprintData[0][0], CAN_DLC_8, true);
-        DRV_CANFDSPI_TransmitChannelLoad(DRV_CANFDSPI_INDEX_0, APP_TX_PRINT_FIFO, &txVCprintHeader, &txVCprintData[1][0], CAN_DLC_8, true);
-        DRV_CANFDSPI_TransmitChannelLoad(DRV_CANFDSPI_INDEX_0, APP_TX_PRINT_FIFO, &txVCprintHeader, &txVCprintData[2][0], CAN_DLC_8, true);
-        DRV_CANFDSPI_TransmitChannelLoad(DRV_CANFDSPI_INDEX_0, APP_TX_PRINT_FIFO, &txVCprintHeader, &txVCprintData[3][0], CAN_DLC_8, true);
+        for (uint8_t i = 0; i < 4; i++) {
+                mcp0_transmit(MCP0_TX_PRINT_FIFO, &txVCprintHeader, &txVCprintData[i][0]);
+        }
 }
 
 void igla_deactivate_cb_exec()
 {
-        if (last_ignition_status == 0) // Cancel if ignition is again OFF
+        if (last_ignition_status == false) // Cancel if ignition is again OFF
                 return;
 
         if(igla_valet_mode){
-                DRV_CANFDSPI_TransmitChannelLoad(DRV_CANFDSPI_INDEX_0, APP_IGLA_TX_FIFO, &txIglaValetCmdHeader, &IglaValetCmdData[0][0], CAN_DLC_8, true);
-                DRV_CANFDSPI_TransmitChannelLoad(DRV_CANFDSPI_INDEX_0, APP_IGLA_TX_FIFO, &txIglaValetCmdHeader, &IglaValetCmdData[0][0], CAN_DLC_8, true);
-                DRV_CANFDSPI_TransmitChannelLoad(DRV_CANFDSPI_INDEX_0, APP_IGLA_TX_FIFO, &txIglaValetCmdHeader, &IglaValetCmdData[0][0], CAN_DLC_8, true);
-                DRV_CANFDSPI_TransmitChannelLoad(DRV_CANFDSPI_INDEX_0, APP_IGLA_TX_FIFO, &txIglaValetCmdHeader, &IglaValetCmdData[1][0], CAN_DLC_8, true);
-                DRV_CANFDSPI_TransmitChannelLoad(DRV_CANFDSPI_INDEX_0, APP_IGLA_TX_FIFO, &txIglaValetCmdHeader, &IglaValetCmdData[1][0], CAN_DLC_8, true);
-                DRV_CANFDSPI_TransmitChannelLoad(DRV_CANFDSPI_INDEX_0, APP_IGLA_TX_FIFO, &txIglaValetCmdHeader, &IglaValetCmdData[1][0], CAN_DLC_8, true);
-
-                DRV_CANFDSPI_TransmitChannelLoad(DRV_CANFDSPI_INDEX_0, APP_IGLA_TX_FIFO, &txIglaValetCmdHeader, &IglaValetCmdData[0][0], CAN_DLC_8, true);
-                DRV_CANFDSPI_TransmitChannelLoad(DRV_CANFDSPI_INDEX_0, APP_IGLA_TX_FIFO, &txIglaValetCmdHeader, &IglaValetCmdData[0][0], CAN_DLC_8, true);
-                DRV_CANFDSPI_TransmitChannelLoad(DRV_CANFDSPI_INDEX_0, APP_IGLA_TX_FIFO, &txIglaValetCmdHeader, &IglaValetCmdData[0][0], CAN_DLC_8, true);
-                DRV_CANFDSPI_TransmitChannelLoad(DRV_CANFDSPI_INDEX_0, APP_IGLA_TX_FIFO, &txIglaValetCmdHeader, &IglaValetCmdData[1][0], CAN_DLC_8, true);
-                DRV_CANFDSPI_TransmitChannelLoad(DRV_CANFDSPI_INDEX_0, APP_IGLA_TX_FIFO, &txIglaValetCmdHeader, &IglaValetCmdData[1][0], CAN_DLC_8, true);
-                DRV_CANFDSPI_TransmitChannelLoad(DRV_CANFDSPI_INDEX_0, APP_IGLA_TX_FIFO, &txIglaValetCmdHeader, &IglaValetCmdData[1][0], CAN_DLC_8, true);
-
-                DRV_CANFDSPI_TransmitChannelLoad(DRV_CANFDSPI_INDEX_0, APP_IGLA_TX_FIFO, &txIglaValetCmdHeader, &IglaValetCmdData[0][0], CAN_DLC_8, true);
-                DRV_CANFDSPI_TransmitChannelLoad(DRV_CANFDSPI_INDEX_0, APP_IGLA_TX_FIFO, &txIglaValetCmdHeader, &IglaValetCmdData[0][0], CAN_DLC_8, true);
-                DRV_CANFDSPI_TransmitChannelLoad(DRV_CANFDSPI_INDEX_0, APP_IGLA_TX_FIFO, &txIglaValetCmdHeader, &IglaValetCmdData[0][0], CAN_DLC_8, true);
-                DRV_CANFDSPI_TransmitChannelLoad(DRV_CANFDSPI_INDEX_0, APP_IGLA_TX_FIFO, &txIglaValetCmdHeader, &IglaValetCmdData[1][0], CAN_DLC_8, true);
-                DRV_CANFDSPI_TransmitChannelLoad(DRV_CANFDSPI_INDEX_0, APP_IGLA_TX_FIFO, &txIglaValetCmdHeader, &IglaValetCmdData[1][0], CAN_DLC_8, true);
-                DRV_CANFDSPI_TransmitChannelLoad(DRV_CANFDSPI_INDEX_0, APP_IGLA_TX_FIFO, &txIglaValetCmdHeader, &IglaValetCmdData[1][0], CAN_DLC_8, true);
-
-                DRV_CANFDSPI_TransmitChannelLoad(DRV_CANFDSPI_INDEX_0, APP_IGLA_TX_FIFO, &txIglaValetCmdHeader, &IglaValetCmdData[0][0], CAN_DLC_8, true);
-                DRV_CANFDSPI_TransmitChannelLoad(DRV_CANFDSPI_INDEX_0, APP_IGLA_TX_FIFO, &txIglaValetCmdHeader, &IglaValetCmdData[0][0], CAN_DLC_8, true);
-                DRV_CANFDSPI_TransmitChannelLoad(DRV_CANFDSPI_INDEX_0, APP_IGLA_TX_FIFO, &txIglaValetCmdHeader, &IglaValetCmdData[0][0], CAN_DLC_8, true);
-                DRV_CANFDSPI_TransmitChannelLoad(DRV_CANFDSPI_INDEX_0, APP_IGLA_TX_FIFO, &txIglaValetCmdHeader, &IglaValetCmdData[1][0], CAN_DLC_8, true);
-                DRV_CANFDSPI_TransmitChannelLoad(DRV_CANFDSPI_INDEX_0, APP_IGLA_TX_FIFO, &txIglaValetCmdHeader, &IglaValetCmdData[1][0], CAN_DLC_8, true);
-                DRV_CANFDSPI_TransmitChannelLoad(DRV_CANFDSPI_INDEX_0, APP_IGLA_TX_FIFO, &txIglaValetCmdHeader, &IglaValetCmdData[1][0], CAN_DLC_8, true);
-
-                DRV_CANFDSPI_TransmitChannelLoad(DRV_CANFDSPI_INDEX_0, APP_IGLA_TX_FIFO, &txIglaValetCmdHeader, &IglaValetCmdData[0][0], CAN_DLC_8, true);
-                DRV_CANFDSPI_TransmitChannelLoad(DRV_CANFDSPI_INDEX_0, APP_IGLA_TX_FIFO, &txIglaValetCmdHeader, &IglaValetCmdData[0][0], CAN_DLC_8, true);
-                DRV_CANFDSPI_TransmitChannelLoad(DRV_CANFDSPI_INDEX_0, APP_IGLA_TX_FIFO, &txIglaValetCmdHeader, &IglaValetCmdData[0][0], CAN_DLC_8, true);
-                DRV_CANFDSPI_TransmitChannelLoad(DRV_CANFDSPI_INDEX_0, APP_IGLA_TX_FIFO, &txIglaValetCmdHeader, &IglaValetCmdData[1][0], CAN_DLC_8, true);
-                DRV_CANFDSPI_TransmitChannelLoad(DRV_CANFDSPI_INDEX_0, APP_IGLA_TX_FIFO, &txIglaValetCmdHeader, &IglaValetCmdData[1][0], CAN_DLC_8, true);
-                DRV_CANFDSPI_TransmitChannelLoad(DRV_CANFDSPI_INDEX_0, APP_IGLA_TX_FIFO, &txIglaValetCmdHeader, &IglaValetCmdData[1][0], CAN_DLC_8, true);
-
-                igla_valet_mode = 0;
+                transmit_igla_valet_pattern(5);
+                igla_valet_mode = false;
                 printf("Igla Valet!\r\n");
                 return;
         }
 
 #ifdef USE_IGLA_WHEEL
-        DRV_CANFDSPI_TransmitChannelLoad(DRV_CANFDSPI_INDEX_0, APP_IGLA_TX_FIFO, &txIglaCmdHeader, &IglaCmdData[IGLA_RIGHT_CMD][0], CAN_DLC_8, true);
-        DRV_CANFDSPI_TransmitChannelLoad(DRV_CANFDSPI_INDEX_0, APP_IGLA_TX_FIFO, &txIglaCmdHeader, &IglaCmdData[IGLA_IDLE_CMD][0], CAN_DLC_8, true);
+        mcp0_transmit(MCP0_IGLA_TX_FIFO, &txIglaCmdHeader, &IglaCmdData[IGLA_RIGHT_CMD][0]);
+        mcp0_transmit(MCP0_IGLA_TX_FIFO, &txIglaCmdHeader, &IglaCmdData[IGLA_IDLE_CMD][0]);
 
-        DRV_CANFDSPI_TransmitChannelLoad(DRV_CANFDSPI_INDEX_0, APP_IGLA_TX_FIFO, &txIglaCmdHeader, &IglaCmdData[IGLA_LEFT_CMD][0], CAN_DLC_8, true);
-        DRV_CANFDSPI_TransmitChannelLoad(DRV_CANFDSPI_INDEX_0, APP_IGLA_TX_FIFO, &txIglaCmdHeader, &IglaCmdData[IGLA_IDLE_CMD][0], CAN_DLC_8, true);
+        mcp0_transmit(MCP0_IGLA_TX_FIFO, &txIglaCmdHeader, &IglaCmdData[IGLA_LEFT_CMD][0]);
+        mcp0_transmit(MCP0_IGLA_TX_FIFO, &txIglaCmdHeader, &IglaCmdData[IGLA_IDLE_CMD][0]);
 
-        DRV_CANFDSPI_TransmitChannelLoad(DRV_CANFDSPI_INDEX_0, APP_IGLA_TX_FIFO, &txIglaCmdHeader, &IglaCmdData[IGLA_LEFT_CMD][0], CAN_DLC_8, true);
-        DRV_CANFDSPI_TransmitChannelLoad(DRV_CANFDSPI_INDEX_0, APP_IGLA_TX_FIFO, &txIglaCmdHeader, &IglaCmdData[IGLA_IDLE_CMD][0], CAN_DLC_8, true);
+        mcp0_transmit(MCP0_IGLA_TX_FIFO, &txIglaCmdHeader, &IglaCmdData[IGLA_LEFT_CMD][0]);
+        mcp0_transmit(MCP0_IGLA_TX_FIFO, &txIglaCmdHeader, &IglaCmdData[IGLA_IDLE_CMD][0]);
 
-        DRV_CANFDSPI_TransmitChannelLoad(DRV_CANFDSPI_INDEX_0, APP_IGLA_TX_FIFO, &txIglaCmdHeader, &IglaCmdData[IGLA_RIGHT_CMD][0], CAN_DLC_8, true);
-        DRV_CANFDSPI_TransmitChannelLoad(DRV_CANFDSPI_INDEX_0, APP_IGLA_TX_FIFO, &txIglaCmdHeader, &IglaCmdData[IGLA_IDLE_CMD][0], CAN_DLC_8, true);
+        mcp0_transmit(MCP0_IGLA_TX_FIFO, &txIglaCmdHeader, &IglaCmdData[IGLA_RIGHT_CMD][0]);
+        mcp0_transmit(MCP0_IGLA_TX_FIFO, &txIglaCmdHeader, &IglaCmdData[IGLA_IDLE_CMD][0]);
 #endif
 
 #ifdef USE_IGLA_MIRROR_KNOB
-        DRV_CANFDSPI_TransmitChannelLoad(DRV_CANFDSPI_INDEX_0, APP_IGLA_TX_FIFO, &txIglaCmdHeader, &IglaCmdData[IGLA_RIGHT_CMD][0], CAN_DLC_8, true);
-        DRV_CANFDSPI_TransmitChannelLoad(DRV_CANFDSPI_INDEX_0, APP_IGLA_TX_FIFO, &txIglaCmdHeader, &IglaCmdData[IGLA_IDLE_CMD][0], CAN_DLC_8, true);
+        mcp0_transmit(MCP0_IGLA_TX_FIFO, &txIglaCmdHeader, &IglaCmdData[IGLA_RIGHT_CMD][0]);
+        mcp0_transmit(MCP0_IGLA_TX_FIFO, &txIglaCmdHeader, &IglaCmdData[IGLA_IDLE_CMD][0]);
 
-        DRV_CANFDSPI_TransmitChannelLoad(DRV_CANFDSPI_INDEX_0, APP_IGLA_TX_FIFO, &txIglaCmdHeader, &IglaCmdData[IGLA_LEFT_CMD][0], CAN_DLC_8, true);
-        DRV_CANFDSPI_TransmitChannelLoad(DRV_CANFDSPI_INDEX_0, APP_IGLA_TX_FIFO, &txIglaCmdHeader, &IglaCmdData[IGLA_IDLE_CMD][0], CAN_DLC_8, true);
+        mcp0_transmit(MCP0_IGLA_TX_FIFO, &txIglaCmdHeader, &IglaCmdData[IGLA_LEFT_CMD][0]);
+        mcp0_transmit(MCP0_IGLA_TX_FIFO, &txIglaCmdHeader, &IglaCmdData[IGLA_IDLE_CMD][0]);
 
-        DRV_CANFDSPI_TransmitChannelLoad(DRV_CANFDSPI_INDEX_0, APP_IGLA_TX_FIFO, &txIglaCmdHeader, &IglaCmdData[IGLA_RIGHT_CMD][0], CAN_DLC_8, true);
-        DRV_CANFDSPI_TransmitChannelLoad(DRV_CANFDSPI_INDEX_0, APP_IGLA_TX_FIFO, &txIglaCmdHeader, &IglaCmdData[IGLA_IDLE_CMD][0], CAN_DLC_8, true);
+        mcp0_transmit(MCP0_IGLA_TX_FIFO, &txIglaCmdHeader, &IglaCmdData[IGLA_RIGHT_CMD][0]);
+        mcp0_transmit(MCP0_IGLA_TX_FIFO, &txIglaCmdHeader, &IglaCmdData[IGLA_IDLE_CMD][0]);
 #endif
 
         printf("Igla OFF!\r\n");
@@ -278,11 +278,11 @@ void vc_write (char *ptr, int len){
         txVCprintData[3][3] = ASSIGN_VALID_CHAR(19);
         txVCprintData[3][4] = ASSIGN_VALID_CHAR(20);
 
-        bool set_space = 0;
+        bool set_space = false;
         for (uint8_t j = 0; j < 4; j++) {
                 for (uint8_t i = 0; i < 8; i++) {
                         if (txVCprintData[j][i] == 0) {
-                                set_space = 1;
+                                set_space = true;
                         }
                         if (set_space) {
                                 txVCprintData[j][i] = ' ';
@@ -520,8 +520,8 @@ void APP_CANFDSPI_Init()
 
 // If Console button has not appeared for a while, go ahead and trigger it
 #define TRIGGER_ACTION(action, str, byte, value) \
-        if (action == 0) { \
-            action = 1; \
+        if (!(action)) { \
+            action = true; \
             printf(str); \
             if ((OS_TICKS_2_MS(OS_GET_TICK_COUNT()) - last_console_button_stamp) > 1500){ \
                  txConsoleButtonData[byte] |= value; \
@@ -529,7 +529,7 @@ void APP_CANFDSPI_Init()
             } \
         }
 
-void proccess_rx_data()
+void process_rx_data()
 {
         if(rxheader.bF.ctrl.IDE){ // Process extended IDs
                 if (((rxheader.bF.id.SID <<18) | rxheader.bF.id.EID) == VC_FIELD_CAN_ID){
@@ -544,26 +544,26 @@ void proccess_rx_data()
 
         if (rxheader.bF.id.SID == TEMP_PID_CAN_ID) {
                 if (rxdata[0] == 0x0) {
-                        oil_temp = rxdata[2] - 60;
+                        g_vehicle_state.oil_temp = rxdata[2] - 60;
                 }
         }
 
         if (rxheader.bF.id.SID == MIRROR_KNOB_CAN_ID) {
                 if (rxdata[2] == 0x10) { // Left mirror selected - igla valet s activated
                         // alarm_activated = 1;
-                        if(knob_left_long_press == 0){ // Ignore first press in case it is a manual igla deactivate command
-                                if(igla_valet_mode == 0){
+                        if(knob_left_long_press == false){ // Ignore first press in case it is a manual igla deactivate command
+                                if(igla_valet_mode == false){
                                         OS_TIMER_CHANGE_PERIOD(igla_timer, OS_MS_2_TICKS(2500),  OS_TIMER_FOREVER);
                                         OS_TIMER_RESET(igla_timer, OS_TIMER_FOREVER);
                                         printf("schedule valet!");
                                 }
-                                igla_valet_mode = 1;
+                                igla_valet_mode = true;
                         }
-                        knob_left_long_press = 1;
+                        knob_left_long_press = true;
                 }
                 if (rxdata[2] == 0x00) { // Left mirror not selected
                         // alarm_activated = 0;
-                        knob_left_long_press = 0;
+                        knob_left_long_press = false;
                        // knob_right_long_press = 0;
                 }
                 if (rxdata[2] == 0x01) { // up button knob selected
@@ -610,41 +610,12 @@ void proccess_rx_data()
                 }
 
                 if ((trigger_drive_select_efficiency) || (trigger_drive_select_dynamic) || (trigger_drive_select_auto)) {
-                        trigger_start_stop = 0; // drive_select_* has priority over start_stop_trigger
+                        trigger_start_stop = false; // drive_select_* has priority over start_stop_trigger
                 }
         }
 
         if (rxheader.bF.id.SID == DRIVE_SELECT_STATUS_CAN_ID) {
-                if ((rxdata[6] == 0x30)) { // Dynamic
-                        drive_select_efficiency_clicks = 3;
-                        drive_select_dynamic_clicks = 0;
-                        drive_select_auto_clicks = 5;
-                }
-                if ((rxdata[6] == 0x20)) { // Auto
-                        drive_select_efficiency_clicks = 4;
-                        drive_select_dynamic_clicks = 1;
-                        drive_select_auto_clicks = 0;
-                }
-                if ((rxdata[6] == 0x70)) { // Individual
-                        drive_select_efficiency_clicks = 2;
-                        drive_select_dynamic_clicks = 5;
-                        drive_select_auto_clicks = 4;
-                }
-                if ((rxdata[6] == 0x90)) { // OffRoad
-                        drive_select_efficiency_clicks = 1;
-                        drive_select_dynamic_clicks = 4;
-                        drive_select_auto_clicks = 3;
-                }
-                if ((rxdata[6] == 0x50)) { // Efficiency
-                        drive_select_efficiency_clicks = 0;
-                        drive_select_dynamic_clicks = 3;
-                        drive_select_auto_clicks = 2;
-                }
-                if ((rxdata[6] == 0x10)) { // Comfort
-                        drive_select_efficiency_clicks = 5;
-                        drive_select_dynamic_clicks = 2;
-                        drive_select_auto_clicks = 1;
-                }
+                set_drive_select_clicks_from_mode(rxdata[6]);
                 //printf("eff: %d dyn: %d ! \r\n", (int) drive_select_efficiency_clicks, (int) drive_select_dynamic_clicks);
         }
 
@@ -664,9 +635,9 @@ void proccess_rx_data()
                                 if(need_send_once_at_boot_up){ //Bootup:  igla should be de-activated
                                         OS_TIMER_CHANGE_PERIOD(igla_timer, OS_MS_2_TICKS(50),  OS_TIMER_FOREVER);
                                         OS_TIMER_RESET(igla_timer, OS_TIMER_FOREVER);
-                                        need_send_once_at_boot_up = 0;
+                                        need_send_once_at_boot_up = false;
                                         printf("schedule igla off");
-                                } else if(last_ignition_status == 0){ // Ignition ON after OFF..
+                                } else if(last_ignition_status == false){ // Ignition ON after OFF..
                                         if(OS_TIMER_IS_ACTIVE(igla_timer)){
                                                 // Timer is running, igla is activated after 10 sec ignition is OFF,
                                                 // so wait to send the deactivate command after 10sec..
@@ -676,13 +647,13 @@ void proccess_rx_data()
                                                 igla_deactivate_cb(0);
                                         }
                                 }
-                                last_ignition_status = 1;
+                                last_ignition_status = true;
                         }else{
                                 if(last_ignition_status){ //Alarm command already send
                                         OS_TIMER_CHANGE_PERIOD(igla_timer, OS_MS_2_TICKS(12000),  OS_TIMER_FOREVER);
                                         OS_TIMER_RESET(igla_timer, OS_TIMER_FOREVER); // Send again at least after 10 sec (time the alarm takes to activate again)
                                 }
-                                last_ignition_status = 0;
+                                last_ignition_status = false;
                         }
                 }
 
@@ -723,7 +694,7 @@ void handle_spi_interrupt(){
                         DRV_CANFDSPI_ReceiveChannelEventGet(DRV_CANFDSPI_INDEX_0, rx_channel, &rxFlags);
                         if (rxFlags & CAN_RX_FIFO_NOT_EMPTY_EVENT) {
                                 DRV_CANFDSPI_ReceiveMessageGet(DRV_CANFDSPI_INDEX_0, rx_channel, &rxheader, rxdata, CAN_DLC_8);
-                                proccess_rx_data();
+                                process_rx_data();
                         }
                         //TODO: Need to handle other events
                 }

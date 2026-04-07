@@ -36,7 +36,6 @@ OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTE
 #include "sys_clock_mgr.h"
 #include "sys_power_mgr.h"
 
-#include "hw_gpio.h"
 #include "hw_wkup.h"
 
 #include "ad_spi.h"
@@ -100,11 +99,6 @@ static void spi_cb_no_preempt(void *user_data, uint16_t transferred)
         *((uint16_t*)user_data) = transferred;
 }
 
-static void spi2_cb_no_preempt(void *user_data, uint16_t transferred)
-{
-        *((uint16_t*)user_data) = transferred;
-}
-
 #define _ad_spi_write_read_no_preempt(handle, wbuf, rbuf, rlen, timeout) \
         { \
                 spi_transferred = (uint16_t)-1; \
@@ -115,7 +109,7 @@ static void spi2_cb_no_preempt(void *user_data, uint16_t transferred)
 #define _ad_spi2_write_read_no_preempt(handle, wbuf, rbuf, rlen, timeout) \
         { \
                 spi2_transferred = (uint16_t)-1; \
-                ad_spi_write_read_async((handle), (wbuf), (rlen), (rbuf), (rlen), spi2_cb_no_preempt, (uint16_t *) &spi2_transferred); \
+                ad_spi_write_read_async((handle), (wbuf), (rlen), (rbuf), (rlen), spi_cb_no_preempt, (uint16_t *) &spi2_transferred); \
                 while (spi2_transferred == (uint16_t)-1); \
         }
 

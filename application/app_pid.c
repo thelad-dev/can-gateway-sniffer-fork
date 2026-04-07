@@ -36,7 +36,6 @@ OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTE
 #include "sys_clock_mgr.h"
 #include "sys_power_mgr.h"
 
-#include "hw_gpio.h"
 #include "hw_wkup.h"
 
 #include "ad_spi.h"
@@ -44,16 +43,19 @@ OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTE
 #include "platform_devices.h"
 #include "drv_canfdspi_api.h"
 #include "drv_canfdspi_register.h"
+#include "can_ids.h"
+#include "vehicle_state.h"
 
-#define DRV_CANFDSPI_INDEX_1    1
-#define APP_TX_QUEUE            CAN_FIFO_CH0
-#define APP_TX_OBD_FUEL_FIFO    CAN_FIFO_CH1
-#define APP_TX_OBD_PID_FIFO     CAN_FIFO_CH2
-#define APP_RX_FIFO             CAN_FIFO_CH3
+#define MCP1_SPI_INDEX          1
+#define MCP1_TX_OBD_FUEL_FIFO   CAN_FIFO_CH1
+#define MCP1_TX_OBD_PID_FIFO    CAN_FIFO_CH2
+#define MCP1_RX_FIFO            CAN_FIFO_CH3
 
 
-#define OBD_PID_REQ    0x7E0
-#define OBD_PID_RSP    0x7E8
+#define DRV_CANFDSPI_INDEX_1    MCP1_SPI_INDEX
+#define APP_TX_OBD_FUEL_FIFO    MCP1_TX_OBD_FUEL_FIFO
+#define APP_TX_OBD_PID_FIFO     MCP1_TX_OBD_PID_FIFO
+#define APP_RX_FIFO             MCP1_RX_FIFO
 
 #define PID_ENGINE_LOAD         0x04
 #define PID_COOLANT_TEMP        0x05
@@ -73,18 +75,20 @@ OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTE
 #define PID_REF_TRQ             0x63
 
 
-float engine_load = 0;
-uint8_t  coolant_temp = 0;
-uint8_t  air_temp = 0;
-uint8_t  oil_temp = 0;
-uint32_t rpm = 0;
-uint8_t  speed = 0;
-float throttle = 0;
-uint32_t time = 0;
-float fuel = 0;
-uint32_t fuel_rate = 0;
-float battery_flt = 0;
-uint32_t odometer = 1;
+vehicle_state_t g_vehicle_state = {
+        .engine_load = 0,
+        .coolant_temp = 0,
+        .air_temp = 0,
+        .oil_temp = 0,
+        .rpm = 0,
+        .speed = 0,
+        .throttle = 0,
+        .time = 0,
+        .fuel = 0,
+        .fuel_rate = 0,
+        .battery_flt = 0,
+        .odometer = 1,
+};
 
 CAN_RX_MSGOBJ rxheader2;
 uint8_t rxdata2[MAX_DATA_BYTES];
@@ -259,25 +263,25 @@ void APP_CANFDSPI2_Init()
 
 // GROUP1: LOAD,COOLANT,FUEL,AIR,OIL,BATT
 
-void proccess_rx2_data()
+void process_rx2_data()
 {
         if (rxheader2.bF.id.SID == OBD_PID_RSP) {
                 if (rxdata2[2] == PID_COOLANT_TEMP) { // OK
-                        coolant_temp = rxdata2[3] - 40;
+                        g_vehicle_state.coolant_temp = rxdata2[3] - 40;
                         return;
                 }
                 if (rxdata2[2] == PID_AIR_TEMP) { //OK
-                        air_temp = rxdata2[3] - 40;
+                        g_vehicle_state.air_temp = rxdata2[3] - 40;
                         return;
                 }
                 if (rxdata2[2] == PID_FUEL) { //OK
-                        fuel = ((float)rxdata2[3]) / 2.55;
+                        g_vehicle_state.fuel = ((float)rxdata2[3]) / 2.55;
                         return;
                 }
                 if (rxdata2[2] == PID_BATTERY) { //OK
-                        battery_flt = (((float)(rxdata2[3] << 8)) + (float)rxdata2[4]) / 1000;
+                        g_vehicle_state.battery_flt = (((float)(rxdata2[3] << 8)) + (float)rxdata2[4]) / 1000;
                         printf("%.1fV %d/%d/%dC %.0f%\r\n",
-                                battery_flt, (int)air_temp, (int)coolant_temp, (int)oil_temp,  fuel);
+                                g_vehicle_state.battery_flt, (int)g_vehicle_state.air_temp, (int)g_vehicle_state.coolant_temp, (int)g_vehicle_state.oil_temp,  g_vehicle_state.fuel);
                         return;
                 }
 //                if (rxdata2[2] == PID_ENGINE_LOAD) { //OK
@@ -331,7 +335,7 @@ void handle_spi2_interrupt(){
                         DRV_CANFDSPI_ReceiveChannelEventGet(DRV_CANFDSPI_INDEX_1, rx_channel, &rxFlags);
                         if (rxFlags & CAN_RX_FIFO_NOT_EMPTY_EVENT) {
                                 DRV_CANFDSPI_ReceiveMessageGet(DRV_CANFDSPI_INDEX_1, rx_channel, &rxheader2, rxdata2, CAN_DLC_8);
-                                proccess_rx2_data();
+                                process_rx2_data();
                         }
                         //TODO: Need to handle other events
                 }
