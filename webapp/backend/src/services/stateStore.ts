@@ -1,45 +1,73 @@
-import type { CanFilterConfig, CanFrame, CommandHistoryItem, ConfigState, GatewayStatus, GatewayTelemetry, RuntimeMode } from "../types/api.js";
+import { fileStore } from "../persistence/fileStore.js";
+import type {
+  CanFilterConfig,
+  CanFrame,
+  CommandHistoryItem,
+  ConfigState,
+  GatewayStatus,
+  GatewayTelemetry,
+  PersistedState,
+  RuntimeMode,
+} from "../types/api.js";
 
 const nowIso = (): string => new Date().toISOString();
 
-const statusState: GatewayStatus = {
-  connected: true,
-  canBus: "ok",
-  firmwareMode: "normal",
-  sdkVersion: "SDK_10.0.10.118",
-  uptimeSeconds: 0,
-  updatedAt: nowIso(),
-};
-
-const telemetryHistory: GatewayTelemetry[] = [
-  {
-    coolantTempC: 88,
-    airTempC: 30,
-    oilTempC: 90,
-    fuelPct: 45,
-    batteryV: 12.5,
+const defaults: PersistedState = {
+  status: {
+    connected: true,
+    canBus: "ok",
+    firmwareMode: "normal",
+    sdkVersion: "SDK_10.0.10.118",
+    uptimeSeconds: 0,
     updatedAt: nowIso(),
   },
-];
-
-const canFrames: CanFrame[] = [];
-const commands: CommandHistoryItem[] = [];
-const filters: CanFilterConfig[] = [
-  { id: "f-console", bus: "mcp0", canId: "0x65A", mask: "0x7FF", active: true },
-  { id: "f-wheel", bus: "mcp0", canId: "0x5BF", mask: "0x7FF", active: true },
-  { id: "f-obd-rsp", bus: "mcp1", canId: "0x7E8", mask: "0x7FF", active: true },
-];
-
-const configState: ConfigState = {
-  sdkVersion: "SDK_10.0.10.118",
-  buildType: "Release",
-  generator: "Unix Makefiles",
-  buildDir: "build/arm-release",
-  simulationMode: true,
-  runtimeMode: "mock",
+  telemetryHistory: [
+    {
+      coolantTempC: 88,
+      airTempC: 30,
+      oilTempC: 90,
+      fuelPct: 45,
+      batteryV: 12.5,
+      updatedAt: nowIso(),
+    },
+  ],
+  canFrames: [],
+  commands: [],
+  filters: [
+    { id: "f-console", bus: "mcp0", canId: "0x65A", mask: "0x7FF", active: true },
+    { id: "f-wheel", bus: "mcp0", canId: "0x5BF", mask: "0x7FF", active: true },
+    { id: "f-obd-rsp", bus: "mcp1", canId: "0x7E8", mask: "0x7FF", active: true },
+  ],
+  config: {
+    sdkVersion: "SDK_10.0.10.118",
+    buildType: "Release",
+    generator: "Unix Makefiles",
+    buildDir: "build/arm-release",
+    runtimeMode: "mock",
+    bridgeMode: "simulated",
+    bridgeBaseUrl: "http://127.0.0.1:8080",
+  },
 };
 
-let runtimeMode: RuntimeMode = "mock";
+const restored = fileStore.load(defaults);
+
+const statusState: GatewayStatus = restored.status;
+const telemetryHistory: GatewayTelemetry[] = restored.telemetryHistory;
+const canFrames: CanFrame[] = restored.canFrames;
+const commands: CommandHistoryItem[] = restored.commands;
+const filters: CanFilterConfig[] = restored.filters;
+const configState: ConfigState = restored.config;
+
+function persist(): void {
+  fileStore.save({
+    status: statusState,
+    telemetryHistory,
+    canFrames,
+    commands,
+    filters,
+    config: configState,
+  });
+}
 
 function clamp(limit: number, fallback: number, max: number): number {
   if (!Number.isFinite(limit) || limit <= 0) return fallback;
@@ -48,8 +76,9 @@ function clamp(limit: number, fallback: number, max: number): number {
 
 export const stateStore = {
   updateUptime(): GatewayStatus {
-    statusState.uptimeSeconds += 3;
+    statusState.uptimeSeconds += 1;
     statusState.updatedAt = nowIso();
+    persist();
     return { ...statusState };
   },
 
@@ -59,15 +88,16 @@ export const stateStore = {
 
   setStatus(next: Partial<GatewayStatus>): GatewayStatus {
     Object.assign(statusState, next, { updatedAt: nowIso() });
+    persist();
     return { ...statusState };
-  },
-
-  getTelemetry(limit = 100): GatewayTelemetry[] {
-    return telemetryHistory.slice(0, clamp(limit, 100, 1000));
   },
 
   latestTelemetry(): GatewayTelemetry {
     return telemetryHistory[0];
+  },
+
+  getTelemetry(limit = 100): GatewayTelemetry[] {
+    return telemetryHistory.slice(0, clamp(limit, 100, 500));
   },
 
   pushTelemetry(next: Partial<GatewayTelemetry>): GatewayTelemetry {
@@ -78,6 +108,7 @@ export const stateStore = {
     };
     telemetryHistory.unshift(merged);
     telemetryHistory.splice(500);
+    persist();
     return merged;
   },
 
@@ -85,63 +116,42 @@ export const stateStore = {
     return canFrames.slice(0, clamp(limit, 200, 1000));
   },
 
-  pushFrame(frame: Omit<CanFrame, "ts"> & { ts?: string }): CanFrame {
-    const withTs: CanFrame = {
+  pushFrame(frame: CanFrame): CanFrame {
+    const normalized: CanFrame = {
       ...frame,
       ts: frame.ts ?? nowIso(),
     };
-    canFrames.unshift(withTs);
-    canFrames.splice(500);
-    return withTs;
+    canFrames.unshift(normalized);
+    canFrames.splice(1000);
+    persist();
+    return normalized;
   },
 
   clearFrames(): void {
     canFrames.length = 0;
+    persist();
   },
 
   getFilters(): CanFilterConfig[] {
     return [...filters];
   },
 
-  upsertFilter(filter: CanFilterConfig): CanFilterConfig {
-    const index = filters.findIndex((f) => f.id === filter.id);
-    if (index >= 0) {
-      filters[index] = filter;
-    } else {
-      filters.unshift(filter);
-    }
-    return filter;
-  },
-
-  deleteFilter(id: string): boolean {
-    const index = filters.findIndex((f) => f.id === id);
-    if (index < 0) return false;
-    filters.splice(index, 1);
-    return true;
-  },
-
   setFilters(next: CanFilterConfig[]): CanFilterConfig[] {
     filters.length = 0;
     filters.push(...next);
+    persist();
     return [...filters];
   },
 
   pushCommand(item: CommandHistoryItem): CommandHistoryItem {
     commands.unshift(item);
-    commands.splice(200);
+    commands.splice(500);
+    persist();
     return item;
   },
 
-  getCommands(limit = 100): CommandHistoryItem[] {
+  getRecentCommands(limit = 100): CommandHistoryItem[] {
     return commands.slice(0, clamp(limit, 100, 500));
-  },
-
-  getRecentCommands(limit = 200): CommandHistoryItem[] {
-    return commands.slice(0, clamp(limit, 200, 500));
-  },
-
-  getRecentActions(limit = 200): CommandHistoryItem[] {
-    return commands.slice(0, clamp(limit, 200, 500));
   },
 
   getConfig(): ConfigState {
@@ -150,16 +160,28 @@ export const stateStore = {
 
   patchConfig(patch: Partial<ConfigState>): ConfigState {
     Object.assign(configState, patch);
+    persist();
     return { ...configState };
   },
 
   getRuntimeMode(): RuntimeMode {
-    return runtimeMode;
+    return configState.runtimeMode;
   },
 
   setRuntimeMode(mode: RuntimeMode): RuntimeMode {
-    runtimeMode = mode;
     configState.runtimeMode = mode;
-    return runtimeMode;
+    persist();
+    return mode;
+  },
+
+  exportSnapshot(): PersistedState {
+    return {
+      status: { ...statusState },
+      telemetryHistory: [...telemetryHistory],
+      canFrames: [...canFrames],
+      commands: [...commands],
+      filters: [...filters],
+      config: { ...configState },
+    };
   },
 };

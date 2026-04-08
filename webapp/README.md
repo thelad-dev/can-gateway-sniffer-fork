@@ -15,6 +15,11 @@ npm run dev
 
 Backend default URL: `http://localhost:3000`
 
+### Backend docs
+
+- Swagger UI: `http://localhost:3000/docs`
+- OpenAPI JSON: `http://localhost:3000/openapi.json`
+
 ## Run frontend
 
 ```bash
@@ -30,20 +35,50 @@ Frontend default URL: `http://localhost:5173`
 - `GET /api/v1/health`
 - `GET /api/v1/status`
 - `GET /api/v1/telemetry`
-- `GET /api/v1/telemetry/history`
-- `GET /api/v1/can/frames/recent`
-- `POST /api/v1/can/frames/send`
-- `DELETE /api/v1/can/frames/recent`
+- `GET /api/v1/telemetry/history?limit=100`
+- `POST /api/v1/telemetry/ingest`
 - `GET /api/v1/can/filters`
-- `PUT /api/v1/can/filters`
-- `GET /api/v1/commands`
-- `POST /api/v1/commands`
+- `POST /api/v1/can/filters`
+- `DELETE /api/v1/can/filters/:id`
+- `GET /api/v1/can/frames?limit=200`
+- `POST /api/v1/can/frames/send`
+- `GET /api/v1/commands?limit=100`
+- `GET /api/v1/commands/history?limit=100`
+- `POST /api/v1/commands/buttons`
+- `POST /api/v1/commands/drive-mode`
+- `POST /api/v1/commands/igla/valet`
+- `POST /api/v1/commands/virtual-cockpit/message`
 - `GET /api/v1/config`
 - `PATCH /api/v1/config`
 - `GET /api/v1/diagnostics`
 
-## Notes
+## Persistence
 
-- API is structured for easy integration with real hardware transport:
-  - replace internals in `backend/src/services/hardwareClient.ts`.
-- In current form, the backend keeps an in-memory state model and command/event history for development and integration.
+State is persisted to disk in backend:
+
+- default file: `webapp/backend/data/state.json`
+- configurable via `DATA_FILE_PATH`
+
+Persisted model includes:
+
+- status
+- telemetry history
+- CAN frames
+- command history
+- filters
+- config/runtime mode
+
+## Transport bridge
+
+The backend uses a bridge abstraction for runtime command/frame dispatch:
+
+- mock mode (default): no external dependency
+- HTTP bridge mode: forwards to an external bridge service
+
+Environment variables:
+
+- `RUNTIME_MODE=mock|hardware`
+- `BRIDGE_BASE_URL=http://127.0.0.1:8080`
+- `BRIDGE_TIMEOUT_MS=3000`
+
+When `RUNTIME_MODE=hardware`, backend bridge forwarding is enabled (HTTP mode).

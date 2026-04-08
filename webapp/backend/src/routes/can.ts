@@ -14,8 +14,8 @@ canRouter.get("/filters", (_req, res) => {
 canRouter.post("/filters", (req, res, next) => {
   try {
     const parsed = canFilterSchema.parse(req.body);
-    const next = stateStore.setFilters([...stateStore.getFilters(), parsed]);
-    res.status(201).json({ ok: true, data: next });
+    const nextFilters = stateStore.setFilters([...stateStore.getFilters(), parsed]);
+    res.status(201).json({ ok: true, data: nextFilters });
   } catch (error) {
     next(error);
   }

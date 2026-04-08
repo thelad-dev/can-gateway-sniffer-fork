@@ -2,9 +2,11 @@ import cors from "cors";
 import express, { type NextFunction, type Request, type Response } from "express";
 import helmet from "helmet";
 import morgan from "morgan";
+import swaggerUi from "swagger-ui-express";
 import { ZodError } from "zod";
 
 import { config } from "./config.js";
+import { openApiSpec } from "./openapi.js";
 import { apiRouter } from "./routes/index.js";
 
 export const app = express();
@@ -17,10 +19,18 @@ app.use(morgan("dev"));
 app.get("/", (_req, res) => {
   res.json({
     name: "can-gateway-api",
-    version: "1.0.0",
+    version: "1.2.0",
     endpointsBase: "/api/v1",
+    docs: "/docs",
+    openapi: "/openapi.json",
   });
 });
+
+app.get("/openapi.json", (_req, res) => {
+  res.json(openApiSpec);
+});
+
+app.use("/docs", swaggerUi.serve, swaggerUi.setup(openApiSpec));
 
 app.use("/api/v1", apiRouter);
 

@@ -1,6 +1,7 @@
 import { Router } from "express";
 
 import { config as appConfig } from "../config.js";
+import { bridge } from "../bridge/transportBridge.js";
 import { stateStore } from "../services/stateStore.js";
 import { patchConfigSchema } from "../validation/schemas.js";
 
@@ -17,14 +18,9 @@ configRouter.patch("/", (req, res, next) => {
   try {
     const payload = patchConfigSchema.parse(req.body);
     const nextConfig = stateStore.patchConfig(payload);
-
-    if (payload.sdkVersion) {
-      process.env.SDK_VERSION = payload.sdkVersion;
+    if (payload.runtimeMode) {
+      bridge.setMode(payload.runtimeMode);
     }
-    if (payload.runtimeMode !== undefined) {
-      process.env.RUNTIME_MODE = payload.runtimeMode;
-    }
-
     res.json({
       ok: true,
       data: {

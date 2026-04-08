@@ -2,6 +2,7 @@ export type CanBusState = "ok" | "degraded" | "offline";
 export type FirmwareMode = "normal" | "diagnostic";
 export type RuntimeMode = "mock" | "hardware";
 export type CanBus = "mcp0" | "mcp1";
+export type BridgeMode = "simulated" | "http";
 
 export type GatewayStatus = {
   connected: boolean;
@@ -44,6 +45,18 @@ export type CommandHistoryItem = {
   timestamp: number;
 };
 
+export type BridgeCommand = {
+  action: string;
+  mode?: DriveMode;
+  enabled?: boolean;
+  message?: string;
+};
+
+export type CommandResult = {
+  accepted: boolean;
+  details: string;
+};
+
 export type CanFrame = {
   bus: CanBus;
   canId: string;
@@ -65,17 +78,17 @@ export type ConfigState = {
   buildType: "Release";
   generator: "Unix Makefiles";
   buildDir: string;
-  simulationMode: boolean;
   runtimeMode: RuntimeMode;
+  bridgeMode: BridgeMode;
+  bridgeBaseUrl: string;
 };
 
-export type DiagnosticsData = {
-  connected: boolean;
-  busState: CanBusState;
-  uptimeSeconds: number;
-  activeFilters: number;
-  framesBuffered: number;
-  commandHistory: number;
-  updatedAt: string;
+export type PersistedState = {
+  status: GatewayStatus;
+  telemetryHistory: GatewayTelemetry[];
+  canFrames: CanFrame[];
+  commands: CommandHistoryItem[];
+  filters: CanFilterConfig[];
+  config: ConfigState;
 };
 

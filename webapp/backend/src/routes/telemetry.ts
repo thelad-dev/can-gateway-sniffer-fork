@@ -1,4 +1,5 @@
 import { Router } from "express";
+
 import { stateStore } from "../services/stateStore.js";
 import { telemetryIngestSchema } from "../validation/schemas.js";
 
@@ -9,8 +10,8 @@ telemetryRouter.get("/", (_req, res) => {
 });
 
 telemetryRouter.get("/history", (req, res) => {
-  const parsedLimit = Number.parseInt(String(req.query.limit ?? "100"), 10);
-  const limit = Number.isNaN(parsedLimit) ? 100 : Math.min(Math.max(parsedLimit, 1), 500);
+  const parsed = Number.parseInt(String(req.query.limit ?? "100"), 10);
+  const limit = Number.isNaN(parsed) ? 100 : Math.min(Math.max(parsed, 1), 500);
   res.json({ ok: true, data: stateStore.getTelemetry(limit) });
 });
 

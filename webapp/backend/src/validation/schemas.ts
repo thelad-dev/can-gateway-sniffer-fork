@@ -26,30 +26,23 @@ export const vcMessageSchema = z.object({
 });
 
 export const telemetryIngestSchema = z.object({
-  engine_load: z.number().optional(),
   coolant_temp: z.number().optional(),
   air_temp: z.number().optional(),
   oil_temp: z.number().optional(),
-  rpm: z.number().optional(),
-  speed: z.number().optional(),
-  throttle: z.number().optional(),
-  time: z.number().optional(),
   fuel: z.number().optional(),
-  fuel_rate: z.number().optional(),
   battery_flt: z.number().optional(),
-  odometer: z.number().optional(),
 });
 
 export const canFilterSchema = z.object({
   id: z.string().min(1),
-  bus: z.union([z.literal("mcp0"), z.literal("mcp1")]),
+  bus: z.enum(["mcp0", "mcp1"]),
   canId: z.string().min(1),
   mask: z.string().min(1),
   active: z.boolean(),
 });
 
 export const canFrameSendSchema = z.object({
-  bus: z.union([z.literal("mcp0"), z.literal("mcp1")]),
+  bus: z.enum(["mcp0", "mcp1"]),
   canId: z.string().min(1),
   extended: z.boolean(),
   payloadHex: z

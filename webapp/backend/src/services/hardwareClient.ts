@@ -1,27 +1,24 @@
-import type { ButtonAction, CanFrame, DriveMode } from "../types/api.js";
+import { bridge } from "../bridge/transportBridge.js";
+import type { ButtonAction, CanFrame, CommandResult, DriveMode } from "../types/api.js";
 
 export const hardwareClient = {
-  async sendCommand(_command: Record<string, unknown>): Promise<{ accepted: boolean; details: string }> {
-    return { accepted: true, details: "accepted" };
+  async sendButtonAction(action: ButtonAction): Promise<CommandResult> {
+    return bridge.sendCommand({ action });
   },
 
-  async sendButtonAction(_action: ButtonAction): Promise<boolean> {
-    return true;
+  async setDriveMode(mode: DriveMode): Promise<CommandResult> {
+    return bridge.sendCommand({ action: "drive_mode", mode });
   },
 
-  async setDriveMode(_mode: DriveMode): Promise<boolean> {
-    return true;
+  async setIglaValet(enabled: boolean): Promise<CommandResult> {
+    return bridge.sendCommand({ action: "igla_valet", enabled });
   },
 
-  async setIglaValet(_enabled: boolean): Promise<boolean> {
-    return true;
+  async sendVirtualCockpitMessage(message: string): Promise<CommandResult> {
+    return bridge.sendCommand({ action: "virtual_cockpit_message", message });
   },
 
-  async sendVirtualCockpitMessage(_message: string): Promise<boolean> {
-    return true;
-  },
-
-  async sendCanFrame(_frame: CanFrame): Promise<boolean> {
-    return true;
+  async sendCanFrame(frame: CanFrame): Promise<CommandResult> {
+    return bridge.sendCanFrame(frame);
   },
 };
