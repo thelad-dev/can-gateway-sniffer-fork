@@ -115,6 +115,8 @@ set(SYSCPU_C_SRC_FILES
         ${ROOT_PATH}/config/ee_printf.c
         ${ROOT_PATH}/config/platform_devices.c 
         ${ROOT_PATH}/mcp25xxfd_driver/canfdspi/drv_canfdspi_api.c 
+        ${ROOT_PATH}/application/runtime_api.c
+        ${ROOT_PATH}/application/can_bus_api.c
         ${ROOT_PATH}/application/main.c 
         ${ROOT_PATH}/application/app.c
         ${ROOT_PATH}/application/app_pid.c

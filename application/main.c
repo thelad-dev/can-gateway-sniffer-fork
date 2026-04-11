@@ -29,23 +29,9 @@ OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTE
 #include <stdbool.h>
 
 #include "osal.h"
-#include "resmgmt.h"
-#include "hw_cpm.h"
-#include "hw_gpio.h"
-#include "hw_watchdog.h"
-#include "sys_clock_mgr.h"
-#include "sys_power_mgr.h"
-
-#include "hw_gpio.h"
-#include "hw_wkup.h"
-
-#include "ad_spi.h"
-
-#include "platform_devices.h"
 #include "drv_canfdspi_api.h"
 #include "drv_canfdspi_register.h"
-#include "sys_timer.h"
-#include "hw_clk.h"
+#include "runtime_api.h"
 
 int ee_printf(const char *fmt, ...);
 #define printf ee_printf
@@ -82,80 +68,15 @@ void app_timer_cb_exec();
 void print_timer_cb_exec();
 void igla_deactivate_cb_exec();
 
-volatile  uint16_t spi_transferred;
-volatile  uint16_t spi2_transferred;
-
-static ad_spi_handle_t mcp2518fd_hdl;
-static ad_spi_handle_t mcp2518fd_hdl2;
-
-
-/////////////////////////////////////////////////////////////////////////////////////////////////////////////
-//////  Use the ad_spi API to implement the DRV_SPI_TransferData low level function needed by the MSC2518FD
-
-#define _delay_ms(ms) \
-        hw_clk_delay_usec((uint32_t)(ms) * 1000); \
-
-static void spi_cb_no_preempt(void *user_data, uint16_t transferred)
-{
-        *((uint16_t*)user_data) = transferred;
-}
-
-static void spi2_cb_no_preempt(void *user_data, uint16_t transferred)
-{
-        *((uint16_t*)user_data) = transferred;
-}
-
-#define _ad_spi_write_read_no_preempt(handle, wbuf, rbuf, rlen, timeout) \
-        { \
-                spi_transferred = (uint16_t)-1; \
-                ad_spi_write_read_async((handle), (wbuf), (rlen), (rbuf), (rlen), spi_cb_no_preempt, (uint16_t *) &spi_transferred); \
-                while (spi_transferred == (uint16_t)-1); \
-        }
-
-#define _ad_spi2_write_read_no_preempt(handle, wbuf, rbuf, rlen, timeout) \
-        { \
-                spi2_transferred = (uint16_t)-1; \
-                ad_spi_write_read_async((handle), (wbuf), (rlen), (rbuf), (rlen), spi2_cb_no_preempt, (uint16_t *) &spi2_transferred); \
-                while (spi2_transferred == (uint16_t)-1); \
-        }
-
 int8_t DRV_SPI_TransferData(uint8_t spiSlaveDeviceIndex, uint8_t *SpiTxData, uint8_t *SpiRxData, uint16_t spiTransferSize)
 {
-
-        if(spiSlaveDeviceIndex){
-                ad_spi_activate_cs(mcp2518fd_hdl2);
-                _ad_spi2_write_read_no_preempt(mcp2518fd_hdl2, SpiTxData, SpiRxData, spiTransferSize, OS_EVENT_FOREVER );
-                ad_spi_deactivate_cs_when_spi_done(mcp2518fd_hdl2);
-                return 0;
-        }
-
-        ad_spi_activate_cs(mcp2518fd_hdl);
-        _ad_spi_write_read_no_preempt(mcp2518fd_hdl, SpiTxData, SpiRxData, spiTransferSize, OS_EVENT_FOREVER );
-        ad_spi_deactivate_cs_when_spi_done(mcp2518fd_hdl);
-        return 0;
+        return runtime_spi_transfer_data(spiSlaveDeviceIndex, SpiTxData, SpiRxData, spiTransferSize);
 }
 ///////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-bool dk_hw_k1_button_pressed(void)
-{
-        return hw_gpio_get_pin_status(KEY1_PORT, KEY1_PIN);
-}
-
-bool dk_hw_int_detected(void)
-{
-        return !hw_gpio_get_pin_status(INT_PORT, INT_PIN);
-}
-
-bool dk_hw_int2_detected(void)
-{
-        return !hw_gpio_get_pin_status(INT2_PORT, INT2_PIN);
-}
-
 void gpio_cb(){ // ISR triggered either by button press or any MSC2518FD interrupt
         OS_TASK_NOTIFY_FROM_ISR(task_h, SPI_NOTIF, OS_NOTIFY_SET_BITS);
-        hw_wkup_clear_status(INT_PORT, 1 << INT_PIN);
-        hw_wkup_clear_status(INT2_PORT, 1 << INT2_PIN);
-        hw_wkup_clear_status(KEY1_PORT, 1 << KEY1_PIN);
+        runtime_wakeup_clear_status();
 }
 
 void pid_timer_cb(OS_TIMER pxTime){ // Generic SW timer interrupt
@@ -186,10 +107,7 @@ static void system_init( void *pvParameters )
         extern void retarget_init(void);
 #endif
 
-        cm_sys_clk_init(sysclk_XTAL32M);
-        cm_apb_set_clock_divider(apb_div1);
-        cm_ahb_set_clock_divider(ahb_div1);
-        cm_lp_clk_init();
+        runtime_clock_init();
 
         /* Prepare the hardware to run this demo. */
         prvSetupHardware();
@@ -197,15 +115,6 @@ static void system_init( void *pvParameters )
 #if defined CONFIG_RETARGET
         retarget_init();
 #endif
-
-        // pm_set_wakeup_mode(true);
-        /* Set the desired sleep mode. */
-        pm_sleep_mode_set(pm_mode_active);
-        cm_sys_clk_set(sysclk_PLL96);
-
-        /* Set the desired wakeup mode. */
-        pm_set_sys_wakeup_mode(pm_sys_wakeup_mode_fast);
-
 
         /* Start main task here (text menu available via UART1 to control application) */
         OS_TASK_CREATE( "Template",            /* The text name assigned to the task, for
@@ -258,44 +167,14 @@ int main( void )
 }
 
 
-static const gpio_config gpio_cfg[] = {
-        HW_GPIO_PINCONFIG(KEY1_PORT, KEY1_PIN, INPUT_PULLDOWN, GPIO, true),
-        HW_GPIO_PINCONFIG(LED1_PORT, LED1_PIN, OUTPUT, GPIO, true),
-        /* The 3 interrupt lines from 1rst MSC2518FD  */
-        HW_GPIO_PINCONFIG(INT_PORT,  INT_PIN,  INPUT, GPIO, true),
-        HW_GPIO_PINCONFIG(INT0_PORT, INT0_PIN, INPUT, GPIO, true),
-        HW_GPIO_PINCONFIG(INT1_PORT, INT1_PIN, INPUT, GPIO, true),
-        /* The 3 interrupt lines from 2nd MSC2518FD */
-        HW_GPIO_PINCONFIG(INT2_PORT,  INT2_PIN,  INPUT, GPIO, true),
-        HW_GPIO_PINCONFIG(INT20_PORT, INT20_PIN, INPUT, GPIO, true),
-        HW_GPIO_PINCONFIG(INT21_PORT, INT21_PIN, INPUT, GPIO, true),
-        HW_GPIO_PINCONFIG_END // important!!!
-};
-
-void dk_hw_k1_wkup_init(void (*cb)(void))
-{
-#if dg_configUSE_HW_WKUP
-        hw_wkup_init(NULL);
-        /* Only the first INT line is used from both MSC2518FD */
-        hw_wkup_configure_pin(INT_PORT, INT_PIN, true, HW_WKUP_PIN_STATE_LOW);
-        hw_wkup_configure_pin(INT2_PORT, INT2_PIN, true, HW_WKUP_PIN_STATE_LOW);
-        hw_wkup_configure_pin(KEY1_PORT, KEY1_PIN, true, HW_WKUP_PIN_STATE_HIGH);
-        hw_wkup_set_debounce_time(0);
-        hw_wkup_register_key_interrupt(cb, 1);
-        hw_wkup_enable_irq();
-#endif
-}
-
 static void prvTemplateTask( void *pvParameters )
 {
 
         /* Initialise xNextWakeTime - this only needs to be done once. */
        // xNextWakeTime = OS_GET_TICK_COUNT();
 
-        dk_hw_k1_wkup_init(gpio_cb);
-
-        mcp2518fd_hdl = ad_spi_open(MSC2518FD);
-        mcp2518fd_hdl2 = ad_spi_open(MSC2518FD2);
+        runtime_wakeup_init(gpio_cb);
+        runtime_spi_open_handles();
 
         APP_CANFDSPI_Init();
         APP_CANFDSPI2_Init();
@@ -331,12 +210,12 @@ static void prvTemplateTask( void *pvParameters )
                         do{
                                 handle_spi_interrupt();
                                 handle_spi2_interrupt();
-                                if (dk_hw_k1_button_pressed()) { // Check if more interrupts are still pending, need to serve all in order for
+                                if (runtime_k1_button_pressed()) { // Check if more interrupts are still pending, need to serve all in order for
                                                                // the pin get high and trigger again
                                         printf("key\r\n");
-                                        while (dk_hw_k1_button_pressed());
+                                        while (runtime_k1_button_pressed());
                                 }
-                        }while(dk_hw_int2_detected()||dk_hw_int_detected());
+                        }while(runtime_int2_detected()||runtime_int_detected());
                 }
 
         }
@@ -352,7 +231,7 @@ static void prvTemplateTask( void *pvParameters )
 
 static void periph_init(void)
 {
-        hw_gpio_configure(gpio_cfg);
+        runtime_gpio_init_default();
 }
 
 /**
@@ -362,7 +241,7 @@ static void prvSetupHardware( void )
 {
 
         /* Init hardware */
-        pm_system_init(periph_init);
+        runtime_peripherals_init(periph_init);
 
 }
 

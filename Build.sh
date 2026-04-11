@@ -1,2 +1,4 @@
 #!/bin/bash
-cmake --build $1 --target install -- -j4
+set -euo pipefail
+
+cmake --build --preset arm-release

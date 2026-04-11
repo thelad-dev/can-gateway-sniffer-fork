@@ -1,3 +1,6 @@
 #!/bin/bash
 
-ezFlashCLI image_flash DA1469x-BUILD/q3obdutility.bin
+set -euo pipefail
+
+BUILD_DIR="${1:-build/arm-release}"
+ezFlashCLI image_flash "${BUILD_DIR}/q3obdutility.bin"
