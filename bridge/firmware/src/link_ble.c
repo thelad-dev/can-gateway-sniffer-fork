@@ -7,10 +7,13 @@
 #include <zephyr/bluetooth/bluetooth.h>
 #include <zephyr/bluetooth/conn.h>
 #include <zephyr/bluetooth/gatt.h>
+#include <zephyr/drivers/hwinfo.h>
 #include <zephyr/input/input.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/settings/settings.h>
+#include <zephyr/sys/byteorder.h>
+#include <zephyr/sys/crc.h>
 
 #include "bridge.h"
 
@@ -212,11 +215,33 @@ static void on_button(struct input_event *event, void *user_data)
 }
 INPUT_CALLBACK_DEFINE(DEVICE_DT_GET(DT_PARENT(DT_ALIAS(sw0))), on_button, NULL);
 
+/*
+ * Zephyr would take a new random address at every start and not store it. A paired
+ * portal could not find the board again, so the address comes from the chip ID.
+ */
+static int set_address(void)
+{
+    bt_addr_le_t address = {.type = BT_ADDR_LE_RANDOM};
+    uint8_t id[16];
+    ssize_t len = hwinfo_get_device_id(id, sizeof(id));
+    int ret;
+
+    if (len <= 0) {
+        return len < 0 ? len : -ENODATA;
+    }
+    sys_put_le32(crc32_ieee(id, len), &address.a.val[0]);
+    sys_put_le16(crc16_itu_t(0xffff, id, len), &address.a.val[4]);
+    BT_ADDR_SET_STATIC(&address.a);
+    ret = bt_id_create(&address, NULL);
+    return ret < 0 ? ret : 0;
+}
+
 int link_ble_start(void)
 {
     int ret = bt_conn_auth_cb_register(&auth_callbacks);
 
     ret = ret ? ret : bt_conn_auth_info_cb_register(&auth_info);
+    ret = ret ? ret : set_address();
     ret = ret ? ret : bt_enable(NULL);
     ret = ret ? ret : settings_load();
     if (ret == 0) {
