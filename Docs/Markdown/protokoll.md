@@ -74,7 +74,7 @@ Der Zeitstempel entsteht, wenn die Firmware den Rahmen aus dem Controller geholt
 
 Gründe: 0 Start, 1 Befehl, 2 Zeit abgelaufen, 3 Verbindung weg, 4 kein Lebenszeichen, 5 Bus-Off, 6 CAN-Fehler.
 
-### 0x04 RESULT, Antwort auf jeden Befehl außer KEEPALIVE
+### 0x04 RESULT, Antwort auf Befehle
 
 | Feld | Typ |
 | --- | --- |
@@ -82,7 +82,9 @@ Gründe: 0 Start, 1 Befehl, 2 Zeit abgelaufen, 3 Verbindung weg, 4 kein Lebensze
 | type | u8, Typ des Befehls |
 | code | u8 |
 
-Codes: 0 OK, 1 gesperrt, 2 ID nicht erlaubt, 3 Obergrenze erreicht, 4 ungültig, 5 Bus stumm, 6 Liste leer, 7 erst sperren, 8 keine Sitzung, 9 CAN-Fehler, 10 falsche Version.
+Codes: 0 OK, 1 gesperrt, 2 ID nicht erlaubt, 3 Obergrenze erreicht, 4 ungültig, 5 Bus stumm, 6 Liste leer, 7 erst sperren, 8 keine Sitzung, 9 CAN-Fehler, 10 falsche Version, 11 früherer Rahmen seit über 100 ms nicht auf dem Bus.
+
+Ein angenommenes HELLO beantwortet INFO statt RESULT. KEEPALIVE bekommt nur dann ein RESULT, wenn es keine Sitzung gibt.
 
 Bei SEND heißt OK: vom Controller angenommen. Ob der Rahmen auf dem Bus war, zeigt erst das Echo in FRAMES.
 
@@ -108,5 +110,7 @@ Es gibt höchstens eine Sitzung. Meldet sich ein zweites Portal über die andere
 | Empfangspuffer im CAN-Controller läuft über | `overruns` |
 | Warteschlange in der Firmware voll, weil die Strecke zu langsam ist | `dropped` |
 | Nachricht auf der Strecke verloren | `sent_before` und `sent` gegen die Zahl der angekommenen Rahmen |
+
+Nicht gezählt wird, was beim Wechsel zwischen Mithören und Schreiben vorbeikommt: Der Controller ist dabei einige Millisekunden vom Bus getrennt.
 
 Das Portal zeigt alle drei getrennt an und schreibt sie zu jedem Mitschnitt.

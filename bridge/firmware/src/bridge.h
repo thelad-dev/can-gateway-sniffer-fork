@@ -22,6 +22,7 @@ void bridge_link_down(const struct link *link);
 /* Called by the CAN port, also from interrupts */
 void bridge_can_rx(const struct bridge_frame *frame);
 void bridge_can_tx_done(const struct bridge_frame *frame, int error);
+void bridge_can_bus_off(void);
 
 /* USB CDC ACM or the pseudo terminal of the simulator */
 int link_uart_start(void);

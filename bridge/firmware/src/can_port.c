@@ -17,9 +17,14 @@ BUILD_ASSERT(CAN_STATE_ERROR_ACTIVE == 0 && CAN_STATE_ERROR_WARNING == 1 &&
 
 static const struct device *const can = DEVICE_DT_GET(DT_CHOSEN(zephyr_canbus));
 
+#define TX_STUCK_US 100000
+
 /* Frames handed to the controller, kept for the echo */
 static struct bridge_frame tx_frames[CONFIG_CAN_MCP251XFD_MAX_TX_QUEUE];
 static atomic_t tx_used;
+
+static struct can_state_change_callback state_change;
+static uint32_t overruns_before; /* the driver starts at 0 after each mode change */
 
 static uint64_t now_us(void)
 {
@@ -49,6 +54,14 @@ static void on_tx_done(const struct device *dev, int error, void *user_data)
     bridge_can_tx_done(&frame, error);
 }
 
+static void on_state_change(const struct device *dev, struct can_state_change_callback *callback,
+                            enum can_state state, struct can_bus_err_cnt errors)
+{
+    if (state == CAN_STATE_BUS_OFF) {
+        bridge_can_bus_off();
+    }
+}
+
 int can_port_init(void)
 {
     const struct can_filter standard = {.flags = 0};
@@ -62,6 +75,10 @@ int can_port_init(void)
     ret = can_add_rx_filter(can, on_rx, NULL, &standard);
     if (ret >= 0) {
         ret = can_add_rx_filter(can, on_rx, NULL, &extended);
+    }
+    if (ret >= 0) {
+        can_init_state_change_callback(&state_change, on_state_change);
+        ret = can_add_state_change_callback(can, &state_change);
     }
     return ret < 0 ? ret : 0;
 }
@@ -79,6 +96,7 @@ int can_port_set_writable(bool writable)
         ret = can_set_mode(can, writable ? CAN_MODE_NORMAL : CAN_MODE_LISTENONLY);
     }
     if (ret == 0) {
+        overruns_before += can_stats_get_rx_overruns(can);
         ret = can_start(can);
     }
     if (ret < 0) {
@@ -96,9 +114,16 @@ int can_port_send(const struct bridge_frame *in)
         .flags = ((in->info & FRAME_EXT) ? CAN_FRAME_IDE : 0) |
                  ((in->info & FRAME_RTR) ? CAN_FRAME_RTR : 0),
     };
+    uint64_t now = now_us();
     int slot = 0;
     int ret;
 
+    /* Nobody acknowledges: do not pile up frames that would go out as a burst later */
+    for (int i = 0; i < ARRAY_SIZE(tx_frames); i++) {
+        if (atomic_test_bit(&tx_used, i) && now - tx_frames[i].time_us > TX_STUCK_US) {
+            return -EBUSY;
+        }
+    }
     while (slot < ARRAY_SIZE(tx_frames) && atomic_test_and_set_bit(&tx_used, slot)) {
         slot++;
     }
@@ -106,6 +131,7 @@ int can_port_send(const struct bridge_frame *in)
         return -EAGAIN;
     }
     tx_frames[slot] = *in;
+    tx_frames[slot].time_us = now;
     memcpy(frame.data, in->data, sizeof(in->data));
     ret = can_send(can, &frame, K_NO_WAIT, on_tx_done, INT_TO_POINTER(slot));
     if (ret < 0) {
@@ -124,7 +150,7 @@ void can_port_get_status(struct can_port_status *status)
         if (can_get_state(can, &state, &errors) < 0) {
             state = CAN_STATE_STOPPED;
         }
-        status->overruns = can_stats_get_rx_overruns(can);
+        status->overruns = overruns_before + can_stats_get_rx_overruns(can);
     }
     status->bus = state;
     status->tec = errors.tx_err_cnt;

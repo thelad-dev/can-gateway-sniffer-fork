@@ -39,6 +39,7 @@ class Code(IntEnum):
     NO_SESSION = 8
     CAN_ERROR = 9
     VERSION = 10
+    TX_STUCK = 11
 
 
 class State(IntEnum):

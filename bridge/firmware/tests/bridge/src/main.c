@@ -2,6 +2,7 @@
  * The bridge with a fake CAN controller and fake links: does the controller
  * really leave normal mode in every case in which the lock promises it?
  */
+#include <errno.h>
 #include <string.h>
 
 #include <zephyr/kernel.h>
@@ -16,7 +17,7 @@
 
 static bool port_writable;
 static int port_error;
-static uint8_t port_bus;
+static int port_send_error;
 static int port_sent;
 
 int can_port_init(void)
@@ -27,13 +28,15 @@ int can_port_init(void)
 int can_port_set_writable(bool writable)
 {
     port_writable = writable && port_error == 0;
-    port_bus = port_error ? 4 : 0;
     return port_error;
 }
 
 int can_port_send(const struct bridge_frame *frame)
 {
     zassert_true(port_writable, "frame sent in listen-only mode");
+    if (port_send_error != 0) {
+        return port_send_error;
+    }
     port_sent++;
     bridge_can_tx_done(frame, 0);
     return 0;
@@ -41,7 +44,7 @@ int can_port_send(const struct bridge_frame *frame)
 
 void can_port_get_status(struct can_port_status *status)
 {
-    *status = (struct can_port_status){.bus = port_bus};
+    *status = (struct can_port_status){0};
 }
 
 uint32_t can_port_bitrate(void)
@@ -175,7 +178,7 @@ static void before(void *fixture)
     memset(&seen_a, 0, sizeof(seen_a));
     memset(&seen_b, 0, sizeof(seen_b));
     port_sent = 0;
-    port_bus = 0;
+    port_send_error = 0;
     zassert_false(port_writable);
 }
 
@@ -241,11 +244,26 @@ ZTEST(bridge, test_link_down)
 ZTEST(bridge, test_bus_off)
 {
     write_enable(60);
-    port_bus = 3;
-    k_msleep(100);
+    bridge_can_bus_off(); /* only the event, the state has already recovered */
+    k_msleep(30);
     zassert_false(port_writable);
     k_msleep(300);
     zassert_equal(seen_a.status.reason, LOCK_BUS_OFF);
+
+    write_enable(60); /* an old event does not lock again */
+    k_msleep(30);
+    zassert_true(port_writable);
+}
+
+ZTEST(bridge, test_nobody_acknowledges)
+{
+    write_enable(60);
+    port_send_error = -EBUSY;
+    send_frame();
+    zassert_equal(seen_a.code, RES_TX_STUCK);
+    port_send_error = -EIO;
+    send_frame();
+    zassert_equal(seen_a.code, RES_CAN_ERROR);
 }
 
 ZTEST(bridge, test_mode_change_fails)

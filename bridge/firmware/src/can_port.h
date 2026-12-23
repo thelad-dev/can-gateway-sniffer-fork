@@ -15,7 +15,7 @@ struct can_port_status {
 int can_port_init(void);
 /* Listen-only or normal mode. On error the controller is off the bus. Aborts pending frames. */
 int can_port_set_writable(bool writable);
-/* Does not block. The result comes with bridge_can_tx_done(). */
+/* Does not block. -EBUSY if an earlier frame does not get onto the bus. The result comes with bridge_can_tx_done(). */
 int can_port_send(const struct bridge_frame *frame);
 void can_port_get_status(struct can_port_status *status);
 uint32_t can_port_bitrate(void);

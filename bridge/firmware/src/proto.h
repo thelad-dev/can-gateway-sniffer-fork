@@ -35,6 +35,7 @@ enum proto_result {
     RES_NO_SESSION = 8,
     RES_CAN_ERROR = 9,
     RES_VERSION = 10,
+    RES_TX_STUCK = 11,
 };
 
 enum bridge_state {

@@ -1,5 +1,6 @@
 #include "bridge.h"
 
+#include <errno.h>
 #include <string.h>
 
 #include <zephyr/kernel.h>
@@ -19,7 +20,6 @@
 LOG_MODULE_REGISTER(bridge, LOG_LEVEL_INF);
 
 #define STATUS_PERIOD_MS  250
-#define BUS_CHECK_MS      50
 #define FAULT_RETRY_MS    1000
 #define FLUSH_MS          20
 #define WATCHDOG_MS       1000
@@ -66,7 +66,8 @@ static int64_t owner_seen_ms;
 static atomic_t rx_total;
 static atomic_t tx_ok;
 static atomic_t tx_err;
-static atomic_t last_rx_ms = ATOMIC_INIT(-1);
+static atomic_t last_rx_ms; /* low 32 bits of the uptime, valid if rx_total is not 0 */
+static atomic_t bus_off;
 
 /* Per session, reset by the telemetry thread */
 static atomic_t dropped;
@@ -83,8 +84,8 @@ static void queue_frame(const struct bridge_frame *frame)
 
 void bridge_can_rx(const struct bridge_frame *frame)
 {
+    atomic_set(&last_rx_ms, (atomic_val_t)k_uptime_get_32());
     atomic_inc(&rx_total);
-    atomic_set(&last_rx_ms, k_uptime_get());
     queue_frame(frame);
 }
 
@@ -99,6 +100,11 @@ void bridge_can_tx_done(const struct bridge_frame *frame, int error)
     atomic_inc(&tx_ok);
     echo.info |= FRAME_TX;
     queue_frame(&echo);
+}
+
+void bridge_can_bus_off(void)
+{
+    atomic_set(&bus_off, 1);
 }
 
 /* ----------------------------------------------------------- from links -- */
@@ -187,7 +193,7 @@ static uint8_t arm(const uint8_t *payload, size_t len)
 {
     int64_t now = k_uptime_get();
     bool was_writable = guard.armed;
-    int32_t last_rx = atomic_get(&last_rx_ms);
+    int64_t last_rx = -1;
     uint16_t seconds;
     uint8_t flags;
     uint8_t code;
@@ -198,8 +204,12 @@ static uint8_t arm(const uint8_t *payload, size_t len)
     if (fault) {
         return RES_CAN_ERROR;
     }
+    if (atomic_get(&rx_total) != 0) {
+        last_rx = now - (uint32_t)((uint32_t)now - (uint32_t)atomic_get(&last_rx_ms));
+    }
     code = guard_arm(&guard, now, seconds, flags, last_rx);
     if (code == RES_OK && !was_writable) {
+        atomic_clear(&bus_off);
         if (can_port_set_writable(true) != 0) {
             lock(LOCK_CAN_ERROR);
             return RES_CAN_ERROR;
@@ -218,10 +228,17 @@ static uint8_t send_frame(const uint8_t *payload, size_t len)
         return RES_INVALID;
     }
     code = guard_check_send(&guard, k_uptime_get(), &frame);
-    if (code == RES_OK && can_port_send(&frame) != 0) {
-        code = RES_CAN_ERROR;
+    if (code != RES_OK) {
+        return code;
     }
-    return code;
+    switch (can_port_send(&frame)) {
+    case 0:
+        return RES_OK;
+    case -EBUSY:
+        return RES_TX_STUCK;
+    default:
+        return RES_CAN_ERROR;
+    }
 }
 
 static uint8_t handle_message(const struct link *link, const struct proto_hdr *hdr,
@@ -302,8 +319,7 @@ static void handle_command(const struct command *cmd)
 
 static void control_poll(int64_t now)
 {
-    static int64_t next_status, next_bus_check, next_retry;
-    struct can_port_status port;
+    static int64_t next_status, next_retry;
 
     if (atomic_ptr_get(&owner) != NULL && now - owner_seen_ms > GUARD_KEEPALIVE_MS) {
         end_session(LOCK_NO_KEEPALIVE);
@@ -311,12 +327,9 @@ static void control_poll(int64_t now)
     if (guard_expired(&guard, now)) {
         lock(LOCK_EXPIRED);
     }
-    if (guard.armed && now >= next_bus_check) {
-        next_bus_check = now + BUS_CHECK_MS;
-        can_port_get_status(&port);
-        if (port.bus == 3) {
-            lock(LOCK_BUS_OFF);
-        }
+    /* The controller returns from bus-off within milliseconds, polling its state would miss it */
+    if (guard.armed && atomic_get(&bus_off) != 0) {
+        lock(LOCK_BUS_OFF);
     }
     if (fault && now >= next_retry) {
         next_retry = now + FAULT_RETRY_MS;
