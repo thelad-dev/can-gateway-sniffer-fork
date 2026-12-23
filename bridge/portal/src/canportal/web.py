@@ -4,17 +4,18 @@ import asyncio
 import json
 import logging
 import re
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 
 from aiohttp import WSMsgType, web
 
 from .auth import Auth, is_local
 from .bridge import Bridge
+from .cli import losses_text, parse_ids
 from .dbc import DbcError, DbcStore
 from .links import Link
 from .protocol import Frame
-from .recording import Recorder, replay
+from .recording import Recorder, losses_since, replay
 from .table import LiveTable
 from .writer import MIN_PERIOD_MS, Refused, WriteLog, Writer
 
@@ -37,6 +38,16 @@ LOCK_REASONS = (
     "Bus-Off",
     "CAN-Fehler",
 )
+
+
+# All the command line may do. Enabling and writing stay with a person in the browser.
+CLI_ROUTES = {
+    ("GET", "/api/state"),
+    ("GET", "/api/frames"),
+    ("GET", "/api/recordings"),
+    ("POST", "/api/recordings/start"),
+    ("POST", "/api/recordings/stop"),
+}
 
 
 class BadInput(Exception):
@@ -86,6 +97,32 @@ def _file(folder_names: list[str], name: str) -> str:
 # ------------------------------------------------------------------ portal --
 
 
+class FrameReader:
+    """Frames for one listener on the command line."""
+
+    MAX_WAITING = 20_000
+
+    def __init__(self, ranges: list[tuple[bool, int, int]]) -> None:
+        self._ranges = ranges
+        self._waiting: list[tuple[float, Frame]] = []
+        self.skipped = 0  # the listener was too slow
+
+    def add(self, frames: list[tuple[float, Frame]]) -> None:
+        if self._ranges:
+            frames = [
+                (t, f)
+                for t, f in frames
+                if any(f.ext == ext and low <= f.id <= high for ext, low, high in self._ranges)
+            ]
+        room = self.MAX_WAITING - len(self._waiting)
+        self._waiting += frames[:room]
+        self.skipped += len(frames[room:])
+
+    def take(self) -> list[tuple[float, Frame]]:
+        frames, self._waiting = self._waiting, []
+        return frames
+
+
 class Portal:
     def __init__(self, link: Link, data: Path, auth: Auth) -> None:
         self.auth = auth
@@ -102,6 +139,7 @@ class Portal:
         self._clients: dict[web.WebSocketResponse, str] = {}  # with the session they belong to
         self._changed = asyncio.Event()
         self._rate = 0
+        self.readers: set[FrameReader] = set()
         self._attended = 0.0  # when a browser was connected last
         self.failed = False
         self._simulated: bool | None = None  # origin of the frames in the live table
@@ -121,6 +159,8 @@ class Portal:
             self.live.add(timestamp, frame)
         self.recorder.add(frames)
         self.writer.on_frames(frames)
+        for reader in self.readers:
+            reader.add(frames)
 
     @property
     def table(self) -> LiveTable:
@@ -272,7 +312,10 @@ async def guard(request: web.Request, handler) -> web.StreamResponse:
     portal = request.app[PORTAL]
     if not is_local(request.remote):
         raise web.HTTPForbidden(text="Nur aus dem lokalen Netz")
-    if request.method != "GET" or request.path == "/ws":
+    cli = (request.method, request.path) in CLI_ROUTES and portal.auth.valid_cli(
+        request.headers.get("Authorization")
+    )
+    if not cli and (request.method != "GET" or request.path == "/ws"):
         # A foreign page must not be able to use the session of the browser
         origin = request.headers.get("Origin", "")
         if origin.partition("://")[2] != request.host:
@@ -280,7 +323,7 @@ async def guard(request: web.Request, handler) -> web.StreamResponse:
     public = request.path in ("/login", "/static/style.css") or request.path.startswith(
         "/static/fonts/"
     )
-    if not public and not portal.auth.valid(request.cookies.get(COOKIE)):
+    if not public and not cli and not portal.auth.valid(request.cookies.get(COOKIE)):
         if request.path == "/":
             raise web.HTTPFound("/login")
         raise web.HTTPUnauthorized(text="Bitte anmelden")
@@ -387,6 +430,55 @@ async def stop_cyclic(request: web.Request) -> web.Response:
     return web.json_response({})
 
 
+@routes.get("/api/state")
+async def state(request: web.Request) -> web.Response:
+    return web.json_response(request.app[PORTAL].state())
+
+
+def _line(portal: Portal, time: float, frame: Frame, decode: bool) -> str:
+    can_id = f"{frame.id:08X}" if frame.ext else f"{frame.id:03X}"
+    data = f"R{frame.length}" if frame.rtr else frame.data.hex().upper()
+    line = f"({time:.6f}) can0 {can_id}#{data}" + (" T" if frame.tx else "")
+    if decode:
+        name, signals = portal.dbc.decode(frame)
+        if name:
+            line += f"  {name}: " + ", ".join(f"{n}={v} {u}".strip() for n, v, u in signals)
+    return line + "\n"
+
+
+@routes.get("/api/frames")
+async def frames(request: web.Request) -> web.StreamResponse:
+    """Live frames as text for a limited time."""
+    portal = request.app[PORTAL]
+    seconds = request.query.get("seconds", "")
+    if not seconds.isdecimal() or not 1 <= int(seconds) <= 3600:
+        raise BadInput("Dauer: 1 bis 3600 Sekunden")
+    reader = FrameReader(parse_ids(request.query.get("ids", "")))
+    decode = request.query.get("decode") == "1"
+    if not portal.bridge.connected:
+        raise Refused("Kein Gerät verbunden")
+    before, count = replace(portal.bridge.losses), 0
+    simulated = portal.bridge.info.simulated
+    response = web.StreamResponse(headers={"Content-Type": "text/plain; charset=utf-8"})
+    await response.prepare(request)
+    portal.readers.add(reader)
+    try:
+        end = asyncio.get_running_loop().time() + int(seconds)
+        while (left := end - asyncio.get_running_loop().time()) > 0:
+            await asyncio.sleep(min(PUSH_S, left))
+            if received := reader.take():
+                count += len(received)
+                text = "".join(_line(portal, t, f, decode) for t, f in received)
+                await response.write(text.encode())
+    finally:
+        portal.readers.discard(reader)
+    lost = losses_text(losses_since(before, portal.bridge.losses))
+    note = "SIMULATION, " if simulated else ""
+    slow = f"; {reader.skipped} nicht ausgegeben, weil zu viele" if reader.skipped else ""
+    await response.write(f"# {note}{count} Rahmen in {seconds} s, {lost}{slow}\n".encode())
+    return response
+
+
 @routes.get("/api/writes")
 async def writes(request: web.Request) -> web.Response:
     return web.json_response(list(request.app[PORTAL].write_log.recent)[::-1])
@@ -406,13 +498,17 @@ async def start_recording(request: web.Request) -> web.Response:
     if not portal.bridge.connected:
         raise Refused("Kein Gerät verbunden")
     portal.recorder.start(portal.bridge.link.name, portal.bridge.info.simulated)
-    return web.json_response({})
+    return web.json_response({"name": portal.recorder.name})
 
 
 @routes.post("/api/recordings/stop")
 async def stop_recording(request: web.Request) -> web.Response:
-    request.app[PORTAL].recorder.stop()
-    return web.json_response({})
+    recorder = request.app[PORTAL].recorder
+    if not recorder.name:
+        raise Refused("Es läuft keine Aufzeichnung")
+    name = recorder.name
+    recorder.stop()
+    return web.json_response({"name": name})
 
 
 def _recording(request: web.Request) -> str:
