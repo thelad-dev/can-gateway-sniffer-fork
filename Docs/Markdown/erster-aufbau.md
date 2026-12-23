@@ -1,6 +1,6 @@
 # Erster Aufbau: Tisch, dann Fahrzeug
 
-Noch ist nichts davon an echter Hardware gelaufen. Firmware, Sperre und Portal sind im Simulator geprüft. Diese Anleitung beschreibt deshalb zugleich den ersten Versuch: Weicht ein Schritt vom erwarteten Ergebnis ab, dort anhalten und nicht zum nächsten gehen.
+Sichern, Zurückspielen, Flashen, der erste Test und die Verbindung über USB sind an echter Hardware gelaufen, unter Linux und ohne Bus. Ab Schritt 4 und bei BLE ist alles nur im Simulator geprüft. Weicht ein Schritt vom erwarteten Ergebnis ab, dort anhalten und nicht zum nächsten gehen.
 
 **Bis Schritt 6 bleibt das Fahrzeug aus dem Spiel.**
 
@@ -47,7 +47,9 @@ Hängen mehrere J-Links am Rechner, vor jeden Befehl die Seriennummer setzen: `e
 
 ### Sichern
 
-Die Schritte sind aus dem Quelltext von ezFlashCLI 1.0.29 abgeleitet, aber noch nicht am Board gelaufen. Schon `probe` hält das laufende Programm an, und das Lesen stellt den Flash-Baustein auf Vierfach-Betrieb. Der Inhalt bleibt dabei unverändert.
+Schon `probe` hält das laufende Programm an, das eigene USB des Chips verschwindet dann. `ezFlashCLI go` startet es wieder. Der Inhalt bleibt dabei unverändert.
+
+Meldet ein Befehl "Cannot connect to J-Link", denselben Befehl wiederholen. Das kommt gelegentlich vor.
 
 1. Baustein bestimmen:
 
@@ -59,7 +61,7 @@ Die Schritte sind aus dem Quelltext von ezFlashCLI 1.0.29 abgeleitet, aber noch 
 
 2. Größe bestimmen. Die Zahl im Namen ist die Größe in Megabit: `W25Q32JW` und `MX25U3235F` haben 32 MBit, also 4 MB = `0x400000`. 16 MBit sind `0x200000`, 64 MBit `0x800000`. Im Zweifel ins Datenblatt sehen, nicht in die Datenbank von ezFlashCLI: Dort sind einzelne Größen falsch.
 
-3. Zweimal vollständig lesen und vergleichen, hier für 4 MB:
+3. Zweimal vollständig lesen und vergleichen, hier für 4 MB. Ein Durchgang dauert rund 40 Sekunden:
 
    ```sh
    ezFlashCLI read_flash_bin 0 0x400000 sicherung-1.bin
@@ -103,7 +105,7 @@ Die Sicherung überschreibt den ganzen Baustein, ein Löschen vorher ist nicht n
 
 An den CAN-Anschluss kommt nichts, kein Kabel und kein Bus.
 
-1. Board vom USB trennen. Click-Board in **Steckplatz 1** (mikroBUS 1) stecken, Kerbe auf Kerbe. Steckplatz 2 bleibt leer. Wieder einstecken.
+1. Board vom USB trennen. Click-Board in **Steckplatz 2** (mikroBUS 2) stecken, Kerbe auf Kerbe. Steckplatz 1 bleibt leer. Wieder einstecken.
 2. Arbeitsordner nach [bridge/firmware/README.md](../../bridge/firmware/README.md) einrichten. In derselben Umgebung `ezFlashCLI==1.0.29` installieren, `west flash` ruft es auf.
 3. Test bauen und flashen. **Damit ist die bisherige Firmware überschrieben**, die Sicherung muss vorher geprüft sein:
 
@@ -112,13 +114,15 @@ An den CAN-Anschluss kommt nichts, kein Kabel und kein Bus.
    west flash -d build/click
    ```
 
+   Endet das Flashen mit "Download failed", stehen falsche Daten im Flash. Dann `ezFlashCLI go` aufrufen und noch einmal flashen, bis "Flash image success" erscheint.
+
 4. Ausgabe über die serielle Schnittstelle des J-Link lesen, 115200 Baud. Danach den Reset-Taster drücken oder `ezFlashCLI go` aufrufen, der Test läuft dann von vorn:
 
    ```sh
    picocom -b 115200 /dev/serial/by-id/*J-Link*
    ```
 
-5. Erwartet: drei Zeilen `PASS` und `PROJECT EXECUTION SUCCESSFUL`.
+5. Erwartet: drei Zeilen `PASS` und `PROJECT EXECUTION SUCCESSFUL`. `ezFlashCLI go` startet den Chip mehrmals hintereinander, abgebrochene Ausgaben davor sind normal.
 
 | Test | prüft | wenn er scheitert |
 | --- | --- | --- |
@@ -127,7 +131,7 @@ An den CAN-Anschluss kommt nichts, kein Kabel und kein Bus.
 | `test_2_frames` | Rahmen aller Längen kommen unverändert zurück | "not received": Der Interrupt kommt nicht an |
 | `test_3_full_load` | 4000 Rahmen so schnell wie möglich, keiner verloren | SPI oder Interrupt zu langsam, Ausgabe notieren |
 
-Der Controller läuft dabei im **internen Loopback**: Er empfängt seine eigenen Rahmen, der Sendepin bleibt in Ruhe. Der Test liest vor dem Senden nach, dass dieser Modus wirklich eingestellt ist. Transceiver, CANH und CANL prüft er nicht. Der Taktjumper fällt nur mittelbar auf: Bei 20 MHz ist SPI mit 16 MHz zu schnell für den Controller, der Test scheitert dann vermutlich gleich am Anfang. Sonst zeigt es die Zahl der Rahmen je Sekunde: Bei 40 MHz sind es höchstens rund 4500, bei 20 MHz nur halb so viele.
+Der Controller läuft dabei im **internen Loopback**: Er empfängt seine eigenen Rahmen, der Sendepin bleibt in Ruhe. Der Test liest vor dem Senden nach, dass dieser Modus wirklich eingestellt ist. Transceiver, CANH und CANL prüft er nicht. Der Taktjumper fällt nur mittelbar auf: Bei 20 MHz ist SPI mit 16 MHz zu schnell für den Controller, der Test scheitert dann vermutlich gleich am Anfang. Gemessen sind rund 1400 Rahmen je Sekunde. Das begrenzt der Prozessor, der hier zugleich sendet und empfängt, nicht der Bus.
 
 Danach das Zurückspielen ausprobieren.
 
@@ -157,7 +161,7 @@ Aufbau: CANH an CANH, CANL an CANL, GND verbinden. An beiden Enden der Leitung j
 1. Knoten A und B auf 500 kBit/s stellen, beide aktiv. Mit SocketCAN: `ip link set can0 up type can bitrate 500000`.
 2. Auf A `cangen can0 -g 10 -I i -L 8 -n 6000` starten.
 3. Erwartet: 6000 Rahmen im Portal, 0 verloren, keine Fehler an A.
-4. Dann mit voller Last: `cangen can0 -g 0 -I i -L 8 -n 200000`. Rahmenzahl und Verluste notieren. Erst dieser Versuch zeigt, ob SPI und USB einen vollen Bus tragen.
+4. Dann mit voller Last: `cangen can0 -g 0 -I i -L 8 -n 200000`. Rahmenzahl und Verluste notieren. Hier sind Verluste zu erwarten: Die Brücke holt rund 2800 Rahmen/s ab, siehe [funkstrecke.md](funkstrecke.md#eine-zweite-engstelle).
 
 Mit nur einem zweiten Knoten: In Schritt 5 freischalten, mit dem Schalter für den stummen Bus. Freigeschaltet quittiert die Brücke, und der andere Knoten kann senden.
 

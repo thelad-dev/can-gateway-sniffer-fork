@@ -115,7 +115,7 @@ static void sent(const struct device *dev, int error, void *user_data)
     }
 }
 
-/* Sending and receiving at once is more than the bridge has to do on a full bus */
+/* The processor sends and receives at once, which limits the rate, not the bus */
 ZTEST(click, test_3_full_load)
 {
     static ATOMIC_DEFINE(seen, FRAMES);

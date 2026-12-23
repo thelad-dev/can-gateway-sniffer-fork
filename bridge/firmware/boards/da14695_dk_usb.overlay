@@ -1,8 +1,5 @@
 /*
- * MCP2518FD Click in mikroBUS slot 1, jumper on 40 MHz.
- *
- * The click drives a clock on P1.01, which is also the red LED: do not use the
- * LED while the click is in slot 1.
+ * MCP2518FD Click in mikroBUS slot 2, jumper on 40 MHz.
  */
 #include <freq.h>
 
@@ -17,13 +14,13 @@
         gpio-controller;
         #gpio-cells = <2>;
         ngpios = <1>;
-        parent-gpios = <&mikrobus_1_header 7 0>;
+        parent-gpios = <&mikrobus_2_header 7 0>;
     };
 };
 
-&spi {
+&spi2 {
     status = "okay";
-    cs-gpios = <&mikrobus_1_header 2 GPIO_ACTIVE_LOW>;
+    cs-gpios = <&mikrobus_2_header 2 GPIO_ACTIVE_LOW>;
 
     mcp2518fd: can@0 {
         compatible = "microchip,mcp251xfd";

@@ -2,7 +2,7 @@
 
 **Ergebnis: beides über dasselbe Protokoll, USB zuerst.** USB trägt einen voll ausgelasteten Bus mit großer Reserve und ist der Weg für Inbetriebnahme und vollständige Mitschnitte. BLE reicht rechnerisch für einen Bus bis etwa 50 % Last, am eingebauten Funk eines Raspberry Pi mit wenig Reserve darüber.
 
-Alle Durchsatzwerte sind gerechnet oder zitiert, nichts davon ist an dieser Hardware gemessen.
+Alle Durchsatzwerte der Strecken sind gerechnet oder zitiert. Gemessen ist nur, wie schnell das Board die Rahmen beim CAN-Controller abholt: rund 2800 je Sekunde, siehe [Eine zweite Engstelle](#eine-zweite-engstelle). Bei USB begrenzt das und nicht das Kabel.
 
 ## Was vom Bus kommt
 
@@ -74,7 +74,7 @@ Reicht die Strecke nicht, gehen Rahmen verloren. Das wird gezählt und im Portal
 
 ## Eine zweite Engstelle
 
-Zwischen CAN-Controller und Prozessor liegt SPI mit 16 MHz. Der Zephyr-Treiber holt die Rahmen über mehrere SPI-Zugriffe ab. Ob er 4000 Rahmen/s schafft, ist nicht belegt. Läuft der Empfangspuffer im Controller über, erscheint das im Portal als eigener Zähler "Überläufe im Controller".
+Zwischen CAN-Controller und Prozessor liegt SPI mit 16 MHz. Der Zephyr-Treiber holt die Rahmen über mehrere SPI-Zugriffe ab. Gemessen am Board, im internen Loopback und mit dem Portal am USB: Salven von 64 Rahmen mit voller Busgeschwindigkeit kommen vollständig an, abgeholt werden dabei rund 2800 Rahmen/s. Kürzere Spitzen fängt der Empfangspuffer mit 32 Rahmen auf. Ein dauerhaft voller Bus mit rund 4000 Rahmen/s verliert also Rahmen. Läuft der Empfangspuffer im Controller über, erscheint das im Portal als eigener Zähler "Überläufe im Controller".
 
 ## Quellen
 

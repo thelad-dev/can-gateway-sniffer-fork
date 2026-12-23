@@ -122,7 +122,7 @@ This needs only gcc, no SDK and no hardware. It runs the application and the CAN
 
 It always starts in listen-only mode. Writing has to be enabled in the portal for a limited time, only for the CAN IDs on a list, which is empty at first. The firmware enforces this and goes back to listen-only when the time is up, the connection breaks or the device restarts.
 
-So far this has only been tested against a simulated bus, not on the hardware. The documentation is in German:
+On the hardware I have tested SPI, internal loopback, USB, listen-only mode and the write lock, without a bus connected. A real bus and BLE pairing are still untested. The documentation is in German:
 
 - [First setup on the bench](Docs/Markdown/erster-aufbau.md), start here
 - [Firmware](bridge/firmware/README.md) and [portal](bridge/portal/README.md)
