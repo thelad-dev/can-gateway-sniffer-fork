@@ -60,7 +60,9 @@ done
 | `level_irq` | Pegel-Interrupt aus Flanken, siehe unten |
 | `bridge` | Der Controller verlässt den Schreibmodus wirklich: bei Ablauf, blockierter Strecke, fehlendem Lebenszeichen, Abbruch, Bus-Off und Fehlern beim Umschalten |
 
-Die Tests ersetzen keinen Versuch am Gerät. Nicht belegt sind SPI, CAN-Controller, USB, BLE, Kopplung, Watchdog und Durchsatz auf dem Chip.
+Der vierte Test, `tests/click`, läuft nur auf dem Board (`-b da14695_dk_usb`). Er prüft SPI, Interrupt und CAN-Controller im internen Loopback, ohne Bus. Bisher ist er nur gebaut, siehe [erster-aufbau.md](../../Docs/Markdown/erster-aufbau.md).
+
+Die Tests im Simulator ersetzen keinen Versuch am Gerät. Nicht belegt sind SPI, CAN-Controller, USB, BLE, Kopplung, Watchdog und Durchsatz auf dem Chip.
 
 ## Warum `gpio_level_irq.c`
 
