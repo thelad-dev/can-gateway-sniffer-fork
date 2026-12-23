@@ -635,8 +635,6 @@ int sprintf(char *buf, const char *fmt, ...)
         return len;
 }
 
-void vc_write (char *ptr, int len);
-
 int ee_printf(const char *fmt, ...)
 {
         size_t len;
@@ -646,7 +644,6 @@ int ee_printf(const char *fmt, ...)
         va_end(args);
         OS_ASSERT(len<256);
         _write(0,buf,len);
-        vc_write(buf,len);
         return len;
 }
 
