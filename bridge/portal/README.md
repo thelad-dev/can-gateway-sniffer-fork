@@ -26,6 +26,24 @@ Das Portal findet das Board selbst, auch wenn es erst später oder erneut einges
 
 Ohne Hardware läuft das Portal gegen den Simulator, den die [Firmware-Anleitung](../firmware/README.md#simulator) beschreibt, nur unter Linux: `--device serial:/dev/pts/N`. Portal und Aufzeichnungen kennzeichnen das als Simulation.
 
+## Kommandozeile
+
+Für Skripte und Assistenten, während das Portal läuft, auf demselben Rechner und unter demselben Benutzer. Unter Windows heißt der Aufruf `%USERPROFILE%\.local\bin\uv`, falls `uv` nicht gefunden wird.
+
+```sh
+uv run --no-dev --directory bridge/portal can-portal status
+uv run --no-dev --directory bridge/portal can-portal read --seconds 5 --id 100 --id 200-2FF --decode
+uv run --no-dev --directory bridge/portal can-portal record start
+uv run --no-dev --directory bridge/portal can-portal record stop
+uv run --no-dev --directory bridge/portal can-portal record list
+uv run --no-dev --directory bridge/portal can-portal compare RUHE.log TASTE.log
+```
+
+- `read` gibt die Rahmen im candump-Format aus, `T` am Ende heißt selbst gesendet. Die letzte Zeile nennt Anzahl und Verluste.
+- `compare` zeigt, welche IDs nur in einem Mitschnitt vorkommen und welche Bytes sich unterscheiden. Oben stehen Bytes, die in beiden fest sind, aber verschieden: die besten Kandidaten für einen Schalter. Zähler und Messwerte, die sich ohnehin bewegen, werden nur gezählt. Beide Mitschnitte gleich lang und im selben Zustand aufnehmen und dabei nur eine Sache ändern.
+
+Schreiben und Freischalten gibt es hier nicht. Das geht nur im Browser nach der Anmeldung. Der Zugang der Kommandozeile liegt im Datenordner in `cli.json`, das Portal lässt damit nur Mitlesen und Mitschneiden zu. Vor einem Programm, das unter demselben Benutzer absichtlich am Portal vorbei auf den USB-Anschluss zugreift, schützt das nicht.
+
 ## Zugriff aus dem Netz
 
 Das Portal hört nur auf dem eigenen Rechner, bis `--listen` eine andere Adresse nennt, etwa die LAN-Adresse des Rechners. Es beantwortet nur Anfragen aus privaten Netzen und nur nach Anmeldung. Die Übertragung ist unverschlüsseltes HTTP: Wer im selben Netz mitlesen kann, sieht auch das Passwort. In einem Netz mit fremden Geräten besser bei `127.0.0.1` bleiben und einen SSH-Tunnel benutzen (`ssh -L 8080:127.0.0.1:8080 ...`). Keine Portweiterleitung ins Internet einrichten.
@@ -37,6 +55,7 @@ Alles liegt unter Windows in `%LOCALAPPDATA%\can-portal`, unter Linux in `~/.loc
 | Datei | Inhalt |
 | --- | --- |
 | `password` | Passwort als scrypt-Hash |
+| `cli.json` | Adresse und Zugang für die Kommandozeile |
 | `writes.jsonl` | jede Freischaltung und jeder Schreibauftrag, seine Ablehnung und das Echo vom Bus. Wird nie automatisch gelöscht |
 | `recordings/*.log` | Aufzeichnungen im candump-Format, lesbar mit SavvyCAN und den can-utils. Daneben eine `.json` mit Herkunft und Verlusten |
 | `dbc/*.dbc` | geladene DBC-Dateien |

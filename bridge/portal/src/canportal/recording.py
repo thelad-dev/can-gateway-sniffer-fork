@@ -17,7 +17,7 @@ from .protocol import Frame
 MIN_FREE_BYTES = 500_000_000
 
 
-def _losses_since(start: Losses, now: Losses) -> dict[str, int]:
+def losses_since(start: Losses, now: Losses) -> dict[str, int]:
     before = asdict(start)
     return {key: value - before[key] for key, value in asdict(now).items()}
 
@@ -93,7 +93,7 @@ class Recorder:
         self._meta |= {
             "complete": complete,
             "frames": self.count,
-            "lost": _losses_since(self._start_losses, self._losses()),
+            "lost": losses_since(self._start_losses, self._losses()),
         }
         if complete:
             self._meta["end"] = time.time()
