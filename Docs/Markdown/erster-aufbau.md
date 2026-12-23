@@ -1,6 +1,6 @@
 # Erster Aufbau: Tisch, dann Fahrzeug
 
-Noch ist nichts davon an echter Hardware gelaufen. Firmware, Sperre und Portal sind im Simulator geprüft. Diese Anleitung ist deshalb zugleich der erste Versuch: Weicht ein Schritt vom erwarteten Ergebnis ab, dort anhalten und nicht zum nächsten gehen.
+Noch ist nichts davon an echter Hardware gelaufen. Firmware, Sperre und Portal sind im Simulator geprüft. Diese Anleitung beschreibt deshalb zugleich den ersten Versuch: Weicht ein Schritt vom erwarteten Ergebnis ab, dort anhalten und nicht zum nächsten gehen.
 
 **Bis Schritt 6 bleibt das Fahrzeug aus dem Spiel.**
 
@@ -14,7 +14,8 @@ Noch ist nichts davon an echter Hardware gelaufen. Firmware, Sperre und Portal s
 ## 1. Boards ansehen
 
 1. Das Development Kit hat einen USB-Stecker am Rand, zwei mikroBUS-Steckplätze, einen J-Link-Chip von SEGGER und die Taste K1. Besteht das Board stattdessen aus einer Grundplatine mit aufgesteckter Karte, ist es das Pro-Kit. Dafür passt die Firmware nicht.
-2. Jumper am Click-Board (Bezeichnungen laut [Schaltplan](../../docs/datasheets/mcp2518fd-2-click-schematic-v100.pdf)):
+2. Am Rechner meldet es sich mit `lsusb` als SEGGER J-Link (`1366:0105`, mit serieller Schnittstelle). Dazu kommt das eigene USB des Chips. Was dort steht, bestimmt die Firmware auf dem Board, zum Beispiel `2dcf:6003` "DA1469x CDC/SmartMSD device" mit einem kleinen Massenspeicher.
+3. Jumper am Click-Board (Bezeichnungen laut [Schaltplan](../../docs/datasheets/mcp2518fd-2-click-schematic-v100.pdf)):
 
    | Jumper | Stellung |
    | --- | --- |
@@ -22,27 +23,122 @@ Noch ist nichts davon an echter Hardware gelaufen. Firmware, Sperre und Portal s
    | VIO SEL | **3V3**. Der DA14695 verträgt keine 5 V an seinen Pins |
    | STBY | Auslieferungszustand, Transceiver aktiv |
 
-3. Das Click-Board stromlos in **Steckplatz 1** (mikroBUS 1) stecken, Kerbe auf Kerbe. Steckplatz 2 bleibt leer.
-4. Ohne Strom zwischen CANH und CANL messen: rund 120 Ohm. Das ist der feste Busabschluss R1/R2. Am Tisch ist er nützlich, am Fahrzeug muss er weg (Schritt 6).
+4. Click-Board noch nicht aufstecken. Ohne Strom zwischen CANH und CANL messen: rund 120 Ohm. Das ist der feste Busabschluss R1/R2. Am Tisch ist er nützlich, am Fahrzeug muss er weg (Schritt 6).
 
-## 2. Flashen
+## 2. Vorhandene Firmware sichern, dann flashen
 
-Die Firmware nach [bridge/firmware/README.md](../../bridge/firmware/README.md) bauen. Ab dem 31.12.2026 vorher auf Zephyr v4.5.1 wechseln: Es enthält zwei Korrekturen am BLE-Treiber dieses Chips.
+### Programme
 
-Der Flash enthält danach nur noch diese Firmware, die bisherige ist weg. Zum Flashen gehören die J-Link-Software von SEGGER und `ezFlashCLI`:
+Alles kommt in einen eigenen Ordner im Benutzerverzeichnis, ohne Systempakete:
 
 ```sh
-pip install ezFlashCLI
+mkdir -p ~/da14695 && cd ~/da14695
+python3 -m venv venv && . venv/bin/activate
+pip install ezFlashCLI==1.0.29
+ezFlashCLI list
+```
+
+- **ezFlashCLI** liest und schreibt den Flash über den J-Link. MIT-Lizenz.
+- **J-Link-Bibliothek von SEGGER**: Version 7.98i liegt dem Paket schon bei. Die J-Link-Software von SEGGER muss dafür nicht installiert werden. Sie ist proprietär und kostenlos, darf aber nur mit echten J-Link-Sonden oder lizenzierten Produkten benutzt werden. Der J-Link auf dem Development Kit ist einer. Weitergeben darf man die Bibliothek nicht. Wer `ezFlashCLI` startet, stimmt dieser Lizenz zu.
+- **Zugriffsrecht auf den J-Link**: Findet `ezFlashCLI list` nichts, fehlt unter Linux die udev-Regel. Das ist der einzige Schritt, der einmal Administratorrechte braucht. `ezFlashCLI` nennt den genauen Kopierbefehl. Danach `sudo udevadm control --reload` und das Board neu einstecken.
+
+Hängen mehrere J-Links am Rechner, vor jeden Befehl die Seriennummer setzen: `ezFlashCLI -j NUMMER ...`.
+
+### Sichern
+
+Die Schritte sind aus dem Quelltext von ezFlashCLI 1.0.29 abgeleitet, aber noch nicht am Board gelaufen. Schon `probe` hält das laufende Programm an und stellt den Flash-Baustein auf Vierfach-Betrieb. Der Inhalt bleibt dabei unverändert.
+
+1. Baustein bestimmen:
+
+   ```sh
+   ezFlashCLI probe
+   ```
+
+   Steht dort "Device Id: Not Found", hier anhalten. Dann passt das Lesen nicht zum Baustein.
+
+2. Größe bestimmen. Die Zahl im Namen ist die Größe in Megabit: `W25Q32JW` und `MX25U3235F` haben 32 MBit, also 4 MB = `0x400000`. 16 MBit sind `0x200000`, 64 MBit `0x800000`. Im Zweifel ins Datenblatt sehen, nicht in die Datenbank von ezFlashCLI: Dort sind einzelne Größen falsch.
+
+3. Zweimal vollständig lesen und vergleichen, hier für 4 MB:
+
+   ```sh
+   ezFlashCLI read_flash_bin 0 0x400000 sicherung-1.bin
+   ezFlashCLI read_flash_bin 0 0x400000 sicherung-2.bin
+   cmp sicherung-1.bin sicherung-2.bin && echo gleich
+   ```
+
+   Weichen sie ab, noch einmal lesen. Bleibt es dabei, nicht flashen.
+
+4. Prüfen, ob die Sicherung echt und vollständig ist:
+
+   ```sh
+   stat -c %s sicherung-1.bin                    # genau 4194304
+   head -c 2 sicherung-1.bin                     # Pp, Kennung des Produktkopfs
+   od -A x -t x1z -N 32 -j 0x2000 sicherung-1.bin # beginnt meist mit Qq, Kennung des Programms
+   cmp <(head -c 2097152 sicherung-1.bin) <(tail -c 2097152 sicherung-1.bin)
+   sha256sum sicherung-1.bin > sicherung-1.sha256
+   ```
+
+   Fehlt `Pp` am Anfang, ist nicht der Flash-Inhalt gelesen worden. Der letzte `cmp` muss einen Unterschied melden. Sind beide Hälften gleich, ist der Baustein kleiner als angenommen und wurde doppelt gelesen.
+
+5. Die Datei an einen zweiten Ort kopieren. Nicht veröffentlichen und nicht in dieses Repo legen: Sie enthält fremde Software und kann Schlüssel aus einer Kopplung enthalten.
+
+Gesichert ist damit der ganze QSPI-Flash. Der einmal beschreibbare Speicher im Chip (OTP) gehört nicht dazu, keiner der Schritte hier ändert ihn. Die Befehle `write_otp` und `erase_flash` nicht benutzen.
+
+### Zurückspielen
+
+```sh
+sha256sum -c sicherung-1.sha256
+ezFlashCLI write_flash 0 sicherung-1.bin
+ezFlashCLI read_flash_bin 0 0x400000 kontrolle.bin
+cmp sicherung-1.bin kontrolle.bin && echo gleich
+ezFlashCLI go
+```
+
+Die Sicherung überschreibt den ganzen Baustein, ein Löschen vorher ist nicht nötig. Danach das Board neu einstecken. Es muss sich mit `lsusb` wieder so melden wie vor dem ersten Flashen.
+
+**Das Zurückspielen einmal ausprobieren, solange noch nichts davon abhängt**, am besten gleich nach dem ersten Test unten. Bricht ein Schreibvorgang ab, startet das Board nicht mehr, der J-Link erreicht den Chip aber weiter. Dann den Vorgang wiederholen.
+
+### Erster Test: nur Board und Click-Board
+
+An den CAN-Anschluss kommt nichts, kein Kabel und kein Bus.
+
+1. Board vom USB trennen. Click-Board in **Steckplatz 1** (mikroBUS 1) stecken, Kerbe auf Kerbe. Steckplatz 2 bleibt leer. Wieder einstecken.
+2. Arbeitsordner nach [bridge/firmware/README.md](../../bridge/firmware/README.md) einrichten. In derselben Umgebung `ezFlashCLI==1.0.29` installieren, `west flash` ruft es auf.
+3. Test bauen und flashen. **Damit ist die bisherige Firmware überschrieben**, die Sicherung muss vorher geprüft sein:
+
+   ```sh
+   west build -b da14695_dk_usb -d build/click PFAD/ZUM/REPO/bridge/firmware/tests/click
+   west flash -d build/click
+   ```
+
+4. Ausgabe über die serielle Schnittstelle des J-Link lesen, 115200 Baud. Danach den Reset-Taster drücken oder `ezFlashCLI go` aufrufen, der Test läuft dann von vorn:
+
+   ```sh
+   picocom -b 115200 /dev/serial/by-id/*J-Link*
+   ```
+
+5. Erwartet: drei Zeilen `PASS` und `PROJECT EXECUTION SUCCESSFUL`.
+
+| Test | prüft | wenn er scheitert |
+| --- | --- | --- |
+| Start | Controller antwortet über SPI, Takt läuft | "no answer": Sitz, Steckplatz und VIO SEL prüfen |
+| `test_1_registers` | tausendmal dasselbe Register gelesen | SPI unzuverlässig, Takt in `boards/da14695_dk_usb.overlay` senken |
+| `test_2_frames` | Rahmen aller Längen kommen unverändert zurück | "not received": Der Interrupt kommt nicht an |
+| `test_3_full_load` | 4000 Rahmen so schnell wie möglich, keiner verloren | SPI oder Interrupt zu langsam, Ausgabe notieren |
+
+Der Controller läuft dabei im **internen Loopback**: Er empfängt seine eigenen Rahmen, der Sendepin bleibt in Ruhe. Der Test liest vor dem Senden nach, dass dieser Modus wirklich eingestellt ist. Transceiver, CANH und CANL prüft er nicht. Der Taktjumper fällt nur mittelbar auf: Bei 20 MHz ist SPI mit 16 MHz zu schnell für den Controller, der Test scheitert dann vermutlich gleich am Anfang. Sonst zeigt es die Zahl der Rahmen je Sekunde: Bei 40 MHz sind es höchstens rund 4500, bei 20 MHz nur halb so viele.
+
+Danach das Zurückspielen ausprobieren.
+
+### Brücke flashen
+
+Ab dem 31.12.2026 vorher auf Zephyr v4.5.1 wechseln: Es enthält zwei Korrekturen am BLE-Treiber dieses Chips.
+
+```sh
 west flash -d build/bridge
 ```
 
-Meldungen der Firmware kommen über den J-Link als serielle Schnittstelle, 115200 Baud:
-
-```sh
-picocom -b 115200 /dev/serial/by-id/*J-Link*
-```
-
-Erwartet: Zephyr meldet sich nach einem Reset. `CAN controller does not answer` heißt: Click-Board sitzt falsch, steht im falschen Steckplatz oder VIO SEL steht falsch.
+Meldungen kommen wieder über den J-Link. `CAN controller does not answer` darf nicht erscheinen, wenn der erste Test bestanden ist.
 
 ## 3. Verbindung über USB, noch ohne Bus
 
