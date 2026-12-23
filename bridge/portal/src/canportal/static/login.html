@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Anmelden - CAN-Portal</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="login">
+<main class="card">
+  <h1>CAN-Portal</h1>
+  <p class="error" id="falsch" role="alert">Das Passwort stimmt nicht.</p>
+  <form method="post" action="/login">
+    <label>Passwort
+      <input type="password" name="password" autocomplete="current-password" required autofocus>
+    </label>
+    <button class="primary">Anmelden</button>
+  </form>
+</main>
+</body>
+</html>
