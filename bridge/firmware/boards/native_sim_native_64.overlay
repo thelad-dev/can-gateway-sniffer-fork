@@ -1,0 +1,9 @@
+/ {
+    chosen {
+        bridge,uart = &uart1;
+    };
+};
+
+&uart1 {
+    status = "okay";
+};
