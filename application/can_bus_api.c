@@ -105,6 +105,11 @@ int8_t can_bus_write_byte_array(uint8_t bus_index, uint16_t address, uint8_t *bu
         return DRV_CANFDSPI_WriteByteArray(bus_index, address, buffer, length);
 }
 
+int8_t can_bus_transmit_channel_load(uint8_t bus_index, uint8_t channel, CAN_TX_MSGOBJ *header, uint8_t *data, uint32_t payload_len, bool flush)
+{
+        return DRV_CANFDSPI_TransmitChannelLoad(bus_index, channel, header, data, payload_len, flush);
+}
+
 int8_t can_bus_receive_channel_event_get(uint8_t bus_index, uint8_t channel, CAN_RX_FIFO_EVENT *event_flags)
 {
         return DRV_CANFDSPI_ReceiveChannelEventGet(bus_index, channel, event_flags);

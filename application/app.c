@@ -367,8 +367,8 @@ void APP_CANFDSPI_Init()
         // Regarding RAM calculation: FIFO_size * (DLC + ~10bytes overhead)
         // Currently 18*(8+31+31+31) = 1818 byes out of max 2048
         // TxQueue holds all console button messages - sequence does not matter, priority is based on PID
-        // APP_TX_PRINT_FIFO all vc print messages, sequence matters
-        // APP_IGLA_TX_FIFO all igla deactivation commands, sequence matters
+        // MCP0_TX_PRINT_FIFO all vc print messages, sequence matters
+        // MCP0_IGLA_TX_FIFO all igla deactivation commands, sequence matters
         // Setup TX QUEUE
         CAN_TX_QUEUE_CONFIG qconfig;
         can_bus_transmit_queue_configure_object_reset(&qconfig);
@@ -383,13 +383,13 @@ void APP_CANFDSPI_Init()
         txConfig.FifoSize = 31;
         txConfig.PayLoadSize = CAN_PLSIZE_8;
         txConfig.TxPriority = 3;
-        can_bus_transmit_channel_configure(MCP0_BUS_INDEX, APP_TX_PRINT_FIFO, &txConfig);
+        can_bus_transmit_channel_configure(MCP0_BUS_INDEX, MCP0_TX_PRINT_FIFO, &txConfig);
 
         can_bus_transmit_channel_configure_object_reset(&txConfig);
         txConfig.FifoSize = 31;
         txConfig.PayLoadSize = CAN_PLSIZE_8;
         txConfig.TxPriority = 2;
-        can_bus_transmit_channel_configure(MCP0_BUS_INDEX, APP_IGLA_TX_FIFO, &txConfig);
+        can_bus_transmit_channel_configure(MCP0_BUS_INDEX, MCP0_IGLA_TX_FIFO, &txConfig);
 
         // Setup RX FIFO
         CAN_RX_FIFO_CONFIG rxConfig;
@@ -397,7 +397,7 @@ void APP_CANFDSPI_Init()
         rxConfig.FifoSize = 31;
         rxConfig.PayLoadSize = CAN_PLSIZE_8;
 
-        can_bus_receive_channel_configure(MCP0_BUS_INDEX, APP_RX_FIFO, &rxConfig);
+        can_bus_receive_channel_configure(MCP0_BUS_INDEX, MCP0_RX_FIFO, &rxConfig);
         //DRV_CANFDSPI_ReceiveChannelConfigure(DRV_CANFDSPI_INDEX_0, APP_RX_FIFO + 1, &rxConfig);
         //DRV_CANFDSPI_ReceiveChannelConfigure(DRV_CANFDSPI_INDEX_0, APP_RX_FIFO + 2, &rxConfig);
         //DRV_CANFDSPI_ReceiveChannelConfigure(DRV_CANFDSPI_INDEX_0, APP_RX_FIFO + 3, &rxConfig);
@@ -464,12 +464,12 @@ void APP_CANFDSPI_Init()
         can_bus_filter_mask_configure(MCP0_BUS_INDEX, CAN_FILTER3, &mObj.bF);
 
         // Link FIFO and Filter
-        can_bus_filter_to_fifo_link(MCP0_BUS_INDEX, CAN_FILTER0, APP_RX_FIFO, true);
-        can_bus_filter_to_fifo_link(MCP0_BUS_INDEX, CAN_FILTER1, APP_RX_FIFO, true);
-        can_bus_filter_to_fifo_link(MCP0_BUS_INDEX, CAN_FILTER2, APP_RX_FIFO, true);
-        can_bus_filter_to_fifo_link(MCP0_BUS_INDEX, CAN_FILTER3, APP_RX_FIFO, true);
-        can_bus_filter_to_fifo_link(MCP0_BUS_INDEX, CAN_FILTER4, APP_RX_FIFO, true);
-        can_bus_filter_to_fifo_link(MCP0_BUS_INDEX, CAN_FILTER5, APP_RX_FIFO, true);
+        can_bus_filter_to_fifo_link(MCP0_BUS_INDEX, CAN_FILTER0, MCP0_RX_FIFO, true);
+        can_bus_filter_to_fifo_link(MCP0_BUS_INDEX, CAN_FILTER1, MCP0_RX_FIFO, true);
+        can_bus_filter_to_fifo_link(MCP0_BUS_INDEX, CAN_FILTER2, MCP0_RX_FIFO, true);
+        can_bus_filter_to_fifo_link(MCP0_BUS_INDEX, CAN_FILTER3, MCP0_RX_FIFO, true);
+        can_bus_filter_to_fifo_link(MCP0_BUS_INDEX, CAN_FILTER4, MCP0_RX_FIFO, true);
+        can_bus_filter_to_fifo_link(MCP0_BUS_INDEX, CAN_FILTER5, MCP0_RX_FIFO, true);
 
         //DRV_CANFDSPI_FilterToFifoLink(DRV_CANFDSPI_INDEX_0, CAN_FILTER1, APP_RX_FIFO + 1, true);
 
@@ -480,7 +480,7 @@ void APP_CANFDSPI_Init()
         can_bus_gpio_mode_configure(MCP0_BUS_INDEX, GPIO_MODE_INT, GPIO_MODE_INT);
 
         // DRV_CANFDSPI_TransmitChannelEventEnable(DRV_CANFDSPI_INDEX_0, APP_TX_FIFO, CAN_TX_FIFO_NOT_FULL_EVENT);
-        can_bus_receive_channel_event_enable(MCP0_BUS_INDEX, APP_RX_FIFO, CAN_RX_FIFO_NOT_EMPTY_EVENT);
+        can_bus_receive_channel_event_enable(MCP0_BUS_INDEX, MCP0_RX_FIFO, CAN_RX_FIFO_NOT_EMPTY_EVENT);
         //DRV_CANFDSPI_ReceiveChannelEventEnable(DRV_CANFDSPI_INDEX_0, APP_RX_FIFO + 1, CAN_RX_FIFO_NOT_EMPTY_EVENT);
         //DRV_CANFDSPI_ModuleEventEnable(DRV_CANFDSPI_INDEX_0, CAN_TX_EVENT | CAN_RX_EVENT);
         can_bus_module_event_enable(MCP0_BUS_INDEX, CAN_RX_EVENT);
