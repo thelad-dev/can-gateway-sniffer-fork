@@ -201,5 +201,5 @@ async def test_large_login_is_refused(browser):
 
 
 async def test_port_does_not_exist():
-    with pytest.raises(LinkError, match="lässt sich nicht öffnen"):
+    with pytest.raises(LinkError, match="Anschluss nicht vorhanden"):
         await SerialLink("COM250").open(lambda _: None, lambda _: None)

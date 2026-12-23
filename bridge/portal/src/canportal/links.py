@@ -118,6 +118,8 @@ def _reason(error: Exception) -> str:
         return "kein Zugriff. Ein anderes Programm benutzt den Anschluss" + (
             "" if sys.platform == "win32" else ", oder dem Benutzer fehlt die Gruppe dialout"
         )
+    if "FileNotFoundError" in text or "No such file" in text:
+        return "Anschluss nicht vorhanden"
     return text
 
 

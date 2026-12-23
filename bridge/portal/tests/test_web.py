@@ -115,7 +115,7 @@ async def test_no_device_is_not_connected(open_portal, tmp_path):
     state = (await ws.receive_json())["state"]
     assert not state["connected"]
     assert state["device"] is state["status"] is None
-    assert "No such file" in state["problem"]
+    assert "Anschluss nicht vorhanden" in state["problem"]
     assert (await browser.call("POST", "/api/recordings/start"))[0] == 409
     assert (await browser.call("POST", "/api/arm", {"seconds": 10}))[0] == 409
 
