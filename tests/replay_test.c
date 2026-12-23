@@ -15,6 +15,7 @@
 #include "osal.h"
 #include "drv_canfdspi_api.h"
 #include "drv_canfdspi_register.h"
+#include "can_bus_api.h"
 #include "runtime_api.h"
 
 #define CHECK(cond, ...) \
@@ -88,7 +89,11 @@ static int load_capture(const char *path)
 static struct {
         uint8_t mem[0x1000];
         int rx_channel; /* FIFO holding an unread frame, 0 if none */
+        int requested_mode;
+        uint32_t mode_change_at;
 } chips[2];
+
+static bool mode_stuck; /* the controllers never leave configuration mode */
 
 static struct {
         int bus, fifo;
@@ -109,15 +114,13 @@ static void put_word(int bus, uint16_t addr, uint32_t word)
                 chips[bus].mem[addr + i] = word >> (8 * i);
 }
 
+/* A requested mode becomes active a little later, like on a busy bus */
 static int op_mode(int bus)
 {
-        return chips[bus].mem[cREGADDR_CiCON + 2] >> 5;
-}
-
-static void set_op_mode(int bus, int mode)
-{
         uint8_t *reg = &chips[bus].mem[cREGADDR_CiCON + 2];
-        *reg = (*reg & 0x1F) | mode << 5;
+        if (fake_ticks() >= chips[bus].mode_change_at && !mode_stuck)
+                *reg = (*reg & 0x1F) | chips[bus].requested_mode << 5;
+        return *reg >> 5;
 }
 
 static void log_transmit(int bus, int fifo)
@@ -155,8 +158,10 @@ static void chip_write(int bus, uint16_t addr, uint8_t value)
                 return;
         }
         mem[addr] = value;
-        if (addr == cREGADDR_CiCON + 3)
-                set_op_mode(bus, value & 0x07);
+        if (addr == cREGADDR_CiCON + 3) {
+                chips[bus].requested_mode = value & 0x07;
+                chips[bus].mode_change_at = fake_ticks() + 15;
+        }
 }
 
 int8_t runtime_spi_transfer_data(uint8_t bus, uint8_t *tx, uint8_t *rx, uint16_t size)
@@ -167,7 +172,8 @@ int8_t runtime_spi_transfer_data(uint8_t bus, uint8_t *tx, uint8_t *rx, uint16_t
         switch (tx[0] >> 4) {
         case cINSTRUCTION_RESET:
                 memset(&chips[bus], 0, sizeof(chips[bus]));
-                set_op_mode(bus, CAN_CONFIGURATION_MODE);
+                chips[bus].requested_mode = CAN_CONFIGURATION_MODE;
+                chips[bus].mem[cREGADDR_CiCON + 2] = CAN_CONFIGURATION_MODE << 5;
                 chips[bus].mem[FIFO_REG(0)] = 0x80; /* the TX queue always reads as TX FIFO */
                 break;
         case cINSTRUCTION_WRITE:
@@ -176,6 +182,7 @@ int8_t runtime_spi_transfer_data(uint8_t bus, uint8_t *tx, uint8_t *rx, uint16_t
                 chips[bus].mem[FIFO_REG(0)] |= 0x80;
                 break;
         case cINSTRUCTION_READ:
+                op_mode(bus);
                 chips[bus].mem[cREGADDR_CiVEC + 3] = chips[bus].rx_channel;
                 for (int ch = 0; ch < 32; ch++) {
                         chips[bus].mem[FIFO_REG(ch) + 4] = ch && chips[bus].rx_channel == ch;
@@ -390,37 +397,84 @@ static int timer_fired(const char *name)
         CHECK(false, "no timer %s", name);
 }
 
+/* Default build: nothing may reach a TX FIFO, whatever was received, printed or timed */
+static void check_silent(void)
+{
+        CHECK(tx_count == 0, "%d frames in TX FIFOs, first %s", tx_count, tx_log[0].text);
+        for (int bus = 0; bus < 2; bus++) {
+                CHECK(op_mode(bus) == CAN_LISTEN_ONLY_MODE, "bus %d in mode %d", bus, op_mode(bus));
+                for (int fifo = 0; fifo < 3; fifo++) {
+                        for (int i = 0; i < 16; i++)
+                                CHECK(chips[bus].mem[cRAMADDR_START + FIFO_SLOT(fifo) + i] == 0xFF, "bus %d: RAM of TX FIFO %d written", bus, fifo);
+                }
+        }
+        CHECK(!timer_fired("pid"), "OBD request timer ran");
+}
+
+/* Counter-check with CAN_TX_ENABLED=1: exactly the expected frames, in order */
+static void check_transmitted(void)
+{
+        static const struct {
+                int bus, fifo;
+                const char *text;
+        } expected[] = {
+                /* Console button: start/stop, then three drive select clicks */
+                { 0, 0, "65A#0000021100803D00" },
+                { 0, 0, "65A#0000021002803D00" }, { 0, 0, "65A#0000021002803D00" }, { 0, 0, "65A#0000021002803D00" },
+                /* OBD requests */
+                { 1, 2, "7E0#0201050000000000" }, { 1, 2, "7E0#0201460000000000" },
+                { 1, 2, "7E0#02012F0000000000" }, { 1, 2, "7E0#0201420000000000" },
+                /* Cockpit text "12.5V 20/50/90C 50%", again after the car has overwritten it */
+                { 0, 1, "17333211#80163C931531322E" }, { 0, 1, "17333211#C035562032302F35" },
+                { 0, 1, "17333211#C1302F3930432035" }, { 0, 1, "17333211#C230252020202020" },
+                { 0, 1, "17333211#80163C931531322E" }, { 0, 1, "17333211#C035562032302F35" },
+                { 0, 1, "17333211#C1302F3930432035" }, { 0, 1, "17333211#C230252020202020" },
+                /* OBD requests, stopped and started again with the OK button */
+                { 1, 2, "7E0#0201050000000000" }, { 1, 2, "7E0#0201460000000000" },
+                { 1, 2, "7E0#02012F0000000000" }, { 1, 2, "7E0#0201420000000000" },
+        };
+        const int count = sizeof(expected) / sizeof(expected[0]);
+        int sent = 0;
+
+        while (sent < tx_count && tx_log[sent].at <= scenario_end) {
+                CHECK(sent < count, "unexpected frame %s", tx_log[sent].text);
+                CHECK(!strcmp(tx_log[sent].text, expected[sent].text), "frame %d is %s, expected %s", sent, tx_log[sent].text, expected[sent].text);
+                CHECK(tx_log[sent].bus == expected[sent].bus && tx_log[sent].fifo == expected[sent].fifo, "%s in wrong FIFO", tx_log[sent].text);
+                sent++;
+        }
+        CHECK(sent == count, "only %d of %d expected frames sent", sent, count);
+        for (int bus = 0; bus < 2; bus++)
+                CHECK(op_mode(bus) == CAN_CLASSIC_MODE, "bus %d in mode %d", bus, op_mode(bus));
+}
+
 static void check_results(void)
 {
-        /* Console button (TX queue of bus 0) and OBD requests (FIFO 2 of bus 1) */
-        static const char *expected[] = {
-                "65A#0000021100803D00",
-                "65A#0000021002803D00", "65A#0000021002803D00", "65A#0000021002803D00",
-                "7E0#0201050000000000", "7E0#0201460000000000", "7E0#02012F0000000000", "7E0#0201420000000000",
-                "7E0#0201050000000000", "7E0#0201460000000000", "7E0#02012F0000000000", "7E0#0201420000000000",
-        };
-        int matched = 0;
-
-        for (int i = 0; i < tx_count && tx_log[i].at <= scenario_end; i++) {
-                if (tx_log[i].bus == 0 && tx_log[i].fifo == 1)
-                        continue; /* cockpit text */
-                CHECK(matched < 12, "unexpected frame %s", tx_log[i].text);
-                CHECK(!strcmp(tx_log[i].text, expected[matched]), "frame %d is %s, expected %s", matched, tx_log[i].text, expected[matched]);
-                CHECK(tx_log[i].bus == (matched >= 4) && tx_log[i].fifo == (matched >= 4 ? 2 : 0), "%s in wrong FIFO", tx_log[i].text);
-                matched++;
+        if (mode_stuck) {
+                for (int bus = 0; bus < 2; bus++)
+                        CHECK(chips[bus].requested_mode == CAN_CONFIGURATION_MODE, "bus %d not taken off the bus", bus);
+                CHECK(strstr(uart, "CAN0 mode change failed") && strstr(uart, "CAN1 mode change failed"), "mode failure not reported");
+                printf("PASS: failed mode change detected\n");
+                return;
         }
-        CHECK(matched == 12, "only %d of 12 expected frames sent", matched);
 
+        if (CAN_TX_ENABLED)
+                check_transmitted();
+        else
+                check_silent();
+
+        /* Both builds must have gone through the paths that used to transmit */
         CHECK(timer_fired("tmr") && timer_fired("prt"), "button and cockpit timers never ran");
         CHECK(strstr(uart, "12.5V 20/50/90C 50%"), "vehicle values missing on the UART");
-        printf("PASS: %d frames replayed (%d past the filters), %d frames transmitted\n", rx_count, rx_accepted, tx_count);
+        printf("PASS: CAN_TX_ENABLED=%d, %d frames replayed (%d past the filters), %d in TX FIFOs\n",
+               CAN_TX_ENABLED, rx_count, rx_accepted, tx_count);
 }
 
 int firmware_main(void);
 
 int main(int argc, char **argv)
 {
-        CHECK(argc == 2, "usage: %s <capture file>", argv[0]);
+        CHECK(argc == 2 || argc == 3, "usage: %s <capture file> [stuck]", argv[0]);
+        mode_stuck = argc == 3;
         load_scenario();
         int capture_frames = load_capture(argv[1]);
         CHECK(capture_frames > 700, "only %d frames found in %s", capture_frames, argv[1]);

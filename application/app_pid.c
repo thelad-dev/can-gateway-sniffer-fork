@@ -88,6 +88,7 @@ OS_TIMER pid_timer;
 
 int ee_printf(const char *fmt, ...);
 #define printf ee_printf
+void vc_write(char *ptr, int len);
 
 void pid_timer_cb(OS_TIMER pxTime);
 
@@ -142,7 +143,9 @@ void APP_CANFDSPI2_Init()
         memset(pid_req_data, 0, CAN_DLC_8);
         pid_req_data[0] = 0x02;
         pid_req_data[1] = 0x01;
+#if CAN_TX_ENABLED
         OS_TIMER_RESET(pid_timer, OS_TIMER_FOREVER);
+#endif
 
         // Reset device
         can_bus_reset(DRV_CANFDSPI_INDEX_1);
@@ -224,9 +227,10 @@ void APP_CANFDSPI2_Init()
         //DRV_CANFDSPI_ModuleEventEnable(DRV_CANFDSPI_INDEX_1, CAN_TX_EVENT | CAN_RX_EVENT);
         can_bus_module_event_enable(DRV_CANFDSPI_INDEX_1, CAN_RX_EVENT);
 
-        // Select Normal Mode
-        can_bus_operation_mode_select(DRV_CANFDSPI_INDEX_1, CAN_CLASSIC_MODE);
-        // DRV_CANFDSPI_OperationModeSelect(DRV_CANFDSPI_INDEX_1, CAN_NORMAL_MODE);
+        // Listen-only or classic mode, see CAN_TX_ENABLED
+        if (can_bus_start(DRV_CANFDSPI_INDEX_1)) {
+                printf("CAN1 mode change failed, controller stays off the bus\r\n");
+        }
 
         can_bus_module_event_clear(DRV_CANFDSPI_INDEX_1, CAN_ALL_EVENTS);
 
@@ -267,8 +271,11 @@ void process_rx2_data()
                 }
                 if (rxdata2[2] == PID_BATTERY) { //OK
                         g_vehicle_state.battery_flt = (((float)(rxdata2[3] << 8)) + (float)rxdata2[4]) / 1000;
-                        printf("%.1fV %d/%d/%dC %.0f%\r\n",
+                        char text[32] = { 0 };
+                        int len = sprintf(text, "%.1fV %d/%d/%dC %.0f%%\r\n",
                                 g_vehicle_state.battery_flt, (int)g_vehicle_state.air_temp, (int)g_vehicle_state.coolant_temp, (int)g_vehicle_state.oil_temp,  g_vehicle_state.fuel);
+                        printf("%s", text);
+                        vc_write(text, len); // Vehicle values are the only text shown in the virtual cockpit
                         return;
                 }
 //                if (rxdata2[2] == PID_ENGINE_LOAD) { //OK

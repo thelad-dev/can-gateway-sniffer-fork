@@ -485,9 +485,10 @@ void APP_CANFDSPI_Init()
         //DRV_CANFDSPI_ModuleEventEnable(DRV_CANFDSPI_INDEX_0, CAN_TX_EVENT | CAN_RX_EVENT);
         can_bus_module_event_enable(MCP0_BUS_INDEX, CAN_RX_EVENT);
 
-        // Select Normal Mode
-        can_bus_operation_mode_select(MCP0_BUS_INDEX, CAN_CLASSIC_MODE);
-        // DRV_CANFDSPI_OperationModeSelect(DRV_CANFDSPI_INDEX_0, CAN_NORMAL_MODE);
+        // Listen-only or classic mode, see CAN_TX_ENABLED
+        if (can_bus_start(MCP0_BUS_INDEX)) {
+                printf("CAN0 mode change failed, controller stays off the bus\r\n");
+        }
 
         can_bus_module_event_clear(MCP0_BUS_INDEX, CAN_ALL_EVENTS);
 
@@ -587,6 +588,7 @@ void process_rx_data()
                         }
                 }
 #endif
+#if CAN_TX_ENABLED
                 if (rxdata[0] == WHEEL_BUTTON_OK) {
                         if( OS_TIMER_IS_ACTIVE(pid_timer)){
                                 OS_TIMER_STOP(pid_timer, OS_TIMER_FOREVER);
@@ -594,6 +596,7 @@ void process_rx_data()
                                 OS_TIMER_RESET(pid_timer, OS_TIMER_FOREVER); //Overwrite VC print with our own message
                         }
                 }
+#endif
 //                if (rxdata[0] == WHEEL_BUTTON_VIEW) {
 //                }
                 if (rxdata[0] == WHEEL_BUTTON_ASTERISK) {

@@ -8,6 +8,16 @@
 #include "drv_canfdspi_register.h"
 
 /*
+ * Transmit lock, only changeable at build time.
+ * 0: both controllers run in listen-only mode (no acknowledge, no error frames)
+ *    and no frame is ever loaded into a TX FIFO.
+ * 1: the controllers take part in the bus and the application transmits.
+ */
+#ifndef CAN_TX_ENABLED
+#define CAN_TX_ENABLED 0
+#endif
+
+/*
  * Thin CAN bus abstraction over the MCP25xxFD driver.
  * Application modules should include this API instead of direct DRV_* calls.
  */
@@ -34,6 +44,8 @@ int8_t can_bus_gpio_mode_configure(uint8_t bus_index, GPIO_PIN_MODE mode0, GPIO_
 int8_t can_bus_receive_channel_event_enable(uint8_t bus_index, uint8_t channel, CAN_RX_FIFO_EVENT event);
 int8_t can_bus_module_event_enable(uint8_t bus_index, CAN_MODULE_EVENT event);
 int8_t can_bus_operation_mode_select(uint8_t bus_index, CAN_OPERATION_MODE mode);
+/* Enters the mode selected by CAN_TX_ENABLED and reads it back. On failure the controller is kept off the bus. */
+int8_t can_bus_start(uint8_t bus_index);
 int8_t can_bus_module_event_clear(uint8_t bus_index, CAN_MODULE_EVENT event);
 
 int8_t can_bus_read_byte_array(uint8_t bus_index, uint16_t address, uint8_t *buffer, uint16_t length);
