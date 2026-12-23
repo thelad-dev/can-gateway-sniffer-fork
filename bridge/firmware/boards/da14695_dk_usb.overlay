@@ -1,0 +1,52 @@
+/*
+ * MCP2518FD Click in mikroBUS slot 1, jumper on 40 MHz.
+ *
+ * The click drives a clock on P1.01, which is also the red LED: do not use the
+ * LED while the click is in slot 1.
+ */
+#include <freq.h>
+
+/ {
+    chosen {
+        zephyr,canbus = &mcp2518fd;
+        bridge,uart = &bridge_uart;
+    };
+
+    can_irq: can-irq {
+        compatible = "bridge,gpio-level-irq";
+        gpio-controller;
+        #gpio-cells = <2>;
+        ngpios = <1>;
+        parent-gpios = <&mikrobus_1_header 7 0>;
+    };
+};
+
+&spi {
+    status = "okay";
+    cs-gpios = <&mikrobus_1_header 2 GPIO_ACTIVE_LOW>;
+
+    mcp2518fd: can@0 {
+        compatible = "microchip,mcp251xfd";
+        reg = <0>;
+        /* The controller allows 0.85 * 40 MHz / 2 = 17 MHz, the SPI block has 16 MHz */
+        spi-max-frequency = <DT_FREQ_M(16)>;
+        osc-freq = <DT_FREQ_M(40)>;
+        int-gpios = <&can_irq 0 GPIO_ACTIVE_LOW>;
+
+        can-transceiver {
+            /* Classic CAN only */
+            max-bitrate = <1000000>;
+        };
+    };
+};
+
+&zephyr_udc0 {
+    bridge_uart: cdc-acm-uart {
+        compatible = "zephyr,cdc-acm-uart";
+        label = "CAN bridge";
+    };
+};
+
+&wdog {
+    status = "okay";
+};

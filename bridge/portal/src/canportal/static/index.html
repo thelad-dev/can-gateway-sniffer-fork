@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CAN-Portal</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/static/style.css">
+<script type="module" src="/static/app.js"></script>
+</head>
+<body>
+<header class="top">
+  <div class="bar">
+    <h1>CAN-Portal</h1>
+    <p class="badge neutral" id="connection" role="status">Lädt</p>
+    <p class="badge neutral" id="lock-state" role="status" hidden></p>
+    <p class="badge neutral" id="lost" hidden></p>
+    <button class="danger" id="lock" hidden>Schreiben sperren</button>
+  </div>
+</header>
+
+<div class="banners" aria-live="polite">
+  <p class="banner bad" id="banner-portal" hidden>Keine Verbindung zum Portal-Dienst. Die Anzeige ist nicht mehr aktuell.</p>
+  <p class="banner bad" id="banner-device" hidden></p>
+  <p class="banner warn" id="banner-simulation" hidden><strong>Simulation.</strong> Die Rahmen sind erfunden, es ist kein CAN-Bus angeschlossen.</p>
+  <div class="banner warn" id="banner-replay" hidden>
+    <p id="replay-text"></p>
+    <button id="replay-stop">Zurück zum Live-Bild</button>
+  </div>
+</div>
+
+<main class="layout">
+  <section class="card live" aria-labelledby="live-title">
+    <div class="head">
+      <h2 id="live-title">Rahmen je CAN-ID</h2>
+      <label class="filter">Filter
+        <input type="search" id="filter" placeholder="ID oder Name" autocomplete="off">
+      </label>
+    </div>
+    <p class="warn-text" id="table-full" hidden>Es werden nur die ersten 4096 IDs angezeigt.</p>
+    <table role="table">
+      <thead role="rowgroup">
+        <tr role="row">
+          <th role="columnheader" scope="col">ID</th>
+          <th role="columnheader" scope="col">Daten</th>
+          <th role="columnheader" scope="col">Bedeutung</th>
+          <th role="columnheader" scope="col" class="num">Abstand</th>
+          <th role="columnheader" scope="col" class="num">Anzahl</th>
+        </tr>
+      </thead>
+      <tbody role="rowgroup" id="rows"></tbody>
+    </table>
+    <p class="empty" id="empty"></p>
+  </section>
+
+  <div class="side">
+    <section class="card" aria-labelledby="device-title">
+      <h2 id="device-title">Gerät und Verluste</h2>
+      <dl class="facts" id="facts"></dl>
+      <p class="hint">Verluste zählen seit dem Start des Portals. Was während eines Abbruchs oder in den Millisekunden beim Freischalten und Sperren vorbeikam, ist unbekannt.</p>
+    </section>
+
+    <section class="card" aria-labelledby="write-title">
+      <h2 id="write-title">Schreiben</h2>
+      <p id="write-hint" class="hint"></p>
+
+      <h3>1. Erlaubte IDs</h3>
+      <ul class="list" id="allow"></ul>
+      <form id="allow-form" class="fields">
+        <label>ID (hex)
+          <input name="id" class="mono" required maxlength="8" pattern="[0-9a-fA-F]{1,8}" autocomplete="off" spellcheck="false">
+        </label>
+        <label>Höchstens je Sekunde
+          <input name="rate" type="number" min="1" max="100" value="10" required>
+        </label>
+        <label class="check"><input name="ext" type="checkbox"> 29-Bit-ID</label>
+        <button>Hinzufügen</button>
+      </form>
+      <p class="error" id="allow-error" role="alert"></p>
+
+      <h3>2. Freischalten</h3>
+      <form id="arm-form" class="fields">
+        <label>Dauer
+          <select name="seconds">
+            <option value="30">30 Sekunden</option>
+            <option value="60" selected>1 Minute</option>
+            <option value="120">2 Minuten</option>
+            <option value="300">5 Minuten</option>
+          </select>
+        </label>
+        <label class="check"><input name="silent" type="checkbox"> Auch bei stummem Bus (nur Labortisch)</label>
+        <button class="primary">Schreiben freischalten</button>
+      </form>
+      <p class="error" id="arm-error" role="alert"></p>
+
+      <h3>3. Rahmen senden</h3>
+      <form id="send-form" class="fields">
+        <label>ID
+          <select name="target" class="mono" required></select>
+        </label>
+        <label>Daten (hex, bis 8 Byte)
+          <input name="data" class="mono" maxlength="23" pattern="\s*([0-9a-fA-F]{2}\s*){0,8}" autocomplete="off" spellcheck="false">
+        </label>
+        <button name="once">Einmal senden</button>
+        <label>Abstand in ms
+          <input name="period" type="number" min="11" max="60000" value="100" required>
+        </label>
+        <button name="cyclic">Zyklisch senden</button>
+      </form>
+      <p class="ok-text" id="send-ok" role="status"></p>
+      <p class="error" id="send-error" role="alert"></p>
+      <ul class="list" id="cyclic"></ul>
+
+      <details id="log">
+        <summary>Schreibprotokoll</summary>
+        <ol class="log" id="log-rows"></ol>
+      </details>
+    </section>
+
+    <section class="card" aria-labelledby="record-title">
+      <h2 id="record-title">Aufzeichnungen</h2>
+      <button id="record">Aufzeichnung starten</button>
+      <p class="hint" id="record-state" role="status"></p>
+      <p class="error" id="record-error" role="alert"></p>
+      <ul class="list" id="recordings"></ul>
+      <p class="hint">Abspielen zeigt eine Aufzeichnung nur an. Auf den Bus geht dabei nichts.</p>
+    </section>
+
+    <section class="card" aria-labelledby="dbc-title">
+      <h2 id="dbc-title">DBC-Datei</h2>
+      <div class="fields">
+        <label>Aktiv
+          <select id="dbc"></select>
+        </label>
+        <label>Neue Datei laden
+          <input type="file" id="dbc-file" accept=".dbc">
+        </label>
+        <button id="dbc-delete">Aktive Datei löschen</button>
+      </div>
+      <p class="error" id="dbc-error" role="alert"></p>
+      <p class="hint">Namen und Werte stammen aus dieser Datei. Ob sie zum eigenen Bus passen, zeigt erst ein Vergleich am Gerät.</p>
+    </section>
+
+    <form method="post" action="/logout"><button>Abmelden</button></form>
+  </div>
+</main>
+
+<dialog id="confirm" aria-labelledby="confirm-title">
+  <form method="dialog">
+    <h1 id="confirm-title"></h1>
+    <p id="confirm-text"></p>
+    <div class="actions">
+      <button value="" autofocus>Abbrechen</button>
+      <button value="yes" class="danger" id="confirm-yes"></button>
+    </div>
+  </form>
+</dialog>
+</body>
+</html>

@@ -1,0 +1,24 @@
+#include <zephyr/dt-bindings/gpio/gpio.h>
+
+/ {
+    /* Edges only, like the DA1469x */
+    edge_gpio: edge-gpio {
+        compatible = "zephyr,gpio-emul";
+        gpio-controller;
+        #gpio-cells = <2>;
+        rising-edge;
+        falling-edge;
+    };
+
+    level_gpio: level-gpio {
+        compatible = "bridge,gpio-level-irq";
+        gpio-controller;
+        #gpio-cells = <2>;
+        ngpios = <1>;
+        parent-gpios = <&edge_gpio 27 0>;
+    };
+
+    zephyr,user {
+        int-gpios = <&level_gpio 0 GPIO_ACTIVE_LOW>;
+    };
+};

@@ -1,0 +1,20 @@
+mainmenu "CAN bridge"
+
+config BRIDGE_FRAME_QUEUE
+    int "Frames waiting for the link"
+    default 4096
+    help
+      Bridges short interruptions of the link. 4096 frames are about two
+      seconds at 500 kbit/s and 50 % bus load and take 24 bytes each.
+
+config BRIDGE_PAIRING_WINDOW_S
+    int "Seconds in which BLE pairing is possible after pressing the button"
+    default 60
+    depends on BT
+
+config BRIDGE_SIMULATED_BUS
+    bool "Made-up bus traffic instead of a CAN controller"
+    default y
+    depends on BOARD_NATIVE_SIM
+
+source "Kconfig.zephyr"

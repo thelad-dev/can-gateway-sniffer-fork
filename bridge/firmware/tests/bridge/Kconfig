@@ -1,0 +1,5 @@
+config BRIDGE_FRAME_QUEUE
+    int
+    default 64
+
+source "Kconfig.zephyr"

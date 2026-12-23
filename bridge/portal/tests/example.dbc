@@ -1,0 +1,14 @@
+VERSION ""
+
+NS_ :
+
+BS_:
+
+BU_: Beispiel
+
+BO_ 256 Beispiel_Zaehler: 2 Beispiel
+ SG_ Zaehler : 0|8@1+ (1,0) [0|255] "" Beispiel
+ SG_ Wert : 8|8@1+ (0.5,-40) [-40|87.5] "Einheit" Beispiel
+
+BO_ 2596064769 Beispiel_Lang: 8 Beispiel
+ SG_ Erstes : 0|8@1+ (1,0) [0|255] "" Beispiel
