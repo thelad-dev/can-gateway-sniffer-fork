@@ -1,6 +1,6 @@
 # Firmware der CAN-Brücke
 
-Läuft auf dem DA14695 USB Development Kit (`da14695_dk_usb`) mit einem MCP2518FD Click in Steckplatz 1 (mikroBUS 1). Unabhängig von der Firmware im Hauptordner. Basis ist Zephyr v4.5.0.
+Läuft auf dem DA14695 USB Development Kit (`da14695_dk_usb`) mit einem MCP2518FD Click in Steckplatz 2 (mikroBUS 2). Unabhängig von der Firmware im Hauptordner. Basis ist Zephyr v4.5.0.
 
 Aufbau und erster Test: [erster-aufbau.md](../../Docs/Markdown/erster-aufbau.md). Vorher nichts an ein Fahrzeug anschließen.
 
@@ -60,9 +60,9 @@ done
 | `level_irq` | Pegel-Interrupt aus Flanken, siehe unten |
 | `bridge` | Der Controller verlässt den Schreibmodus wirklich: bei Ablauf, blockierter Strecke, fehlendem Lebenszeichen, Abbruch, Bus-Off und Fehlern beim Umschalten |
 
-Der vierte Test, `tests/click`, läuft nur auf dem Board (`-b da14695_dk_usb`). Er prüft SPI, Interrupt und CAN-Controller im internen Loopback, ohne Bus. Bisher ist er nur gebaut, siehe [erster-aufbau.md](../../Docs/Markdown/erster-aufbau.md).
+Der vierte Test, `tests/click`, läuft nur auf dem Board (`-b da14695_dk_usb`). Er prüft SPI, Interrupt und CAN-Controller im internen Loopback, ohne Bus, siehe [erster-aufbau.md](../../Docs/Markdown/erster-aufbau.md).
 
-Die Tests im Simulator ersetzen keinen Versuch am Gerät. Nicht belegt sind SPI, CAN-Controller, USB, BLE, Kopplung, Watchdog und Durchsatz auf dem Chip.
+Die Tests im Simulator ersetzen keinen Versuch am Gerät. Am Board geprüft sind SPI, interner Loopback, USB, Listen-Only und die Sperre, alles ohne Bus. Nicht belegt sind Empfang und Senden an einem echten Bus, BLE mit Kopplung und der Watchdog.
 
 ## Warum `gpio_level_irq.c`
 
