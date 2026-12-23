@@ -24,7 +24,9 @@ def main() -> None:
     commands.add_parser("passwd", help="Passwort für die Anmeldung setzen")
     serve = commands.add_parser("serve", help="Portal starten")
     serve.add_argument(
-        "--device", required=True, help="serial:/dev/serial/by-id/... oder ble:AA:BB:CC:DD:EE:FF"
+        "--device",
+        default="auto",
+        help="auto (Board am USB suchen), serial:PFAD oder ble:AA:BB:CC:DD:EE:FF",
     )
     serve.add_argument("--listen", default="127.0.0.1", help="Adresse, Vorgabe nur dieser Rechner")
     serve.add_argument("--port", type=int, default=8080)
@@ -34,7 +36,10 @@ def main() -> None:
     args.data.mkdir(parents=True, exist_ok=True)
     password_file = args.data / "password"
 
-    if args.command == "passwd":
+    first_start = args.command == "serve" and not password_file.exists() and sys.stdin.isatty()
+    if first_start:
+        print("Erster Start: Bitte ein Passwort für die Anmeldung im Browser festlegen.")
+    if args.command == "passwd" or first_start:
         password = getpass.getpass("Neues Passwort: ")
         if password != getpass.getpass("Wiederholen: "):
             sys.exit("Die Eingaben sind verschieden")
@@ -42,6 +47,7 @@ def main() -> None:
             set_password(password_file, password)
         except ValueError as error:
             sys.exit(str(error))
+    if args.command == "passwd":
         return
 
     if not password_file.exists():

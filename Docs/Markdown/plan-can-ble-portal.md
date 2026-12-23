@@ -1,13 +1,13 @@
 # Plan: CAN-Brücke mit Funkstrecke und lokalem Webportal
 
-Ziel: Ein DA14695-Board mit aufgestecktem MCP2518FD Click hängt am CAN-Bus und reicht die Rahmen an einen Raspberry Pi weiter. Dort zeigt ein lokales Webportal den Bus live an, deutet ihn über DBC-Dateien, zeichnet auf und kann nach bewusster Freischaltung schreiben.
+Ziel: Ein DA14695-Board mit aufgestecktem MCP2518FD Click hängt am CAN-Bus und reicht die Rahmen an einen Rechner weiter. Hauptweg ist ein Linux-Notebook am USB-Kabel, ein Raspberry Pi und BLE bleiben möglich. Dort zeigt ein lokales Webportal den Bus live an, deutet ihn über DBC-Dateien, zeichnet auf und kann nach bewusster Freischaltung schreiben.
 
 ## Annahme
 
 - "ATDB" steht für das **DA14695-00HQDEVKT-U** (DA14695 USB Development Kit). Erkennbar an: schmale Platine mit USB-Stecker am Rand, zwei mikroBUS-Steckplätzen, Aufdruck "DA14695", einem J-Link-Chip von SEGGER und einer Taste K1. Das größere DA14695-00HQDEVKT-P (Pro) besteht aus Grundplatine und aufgesteckter Tochterkarte; dafür wäre ein eigenes Overlay nötig.
 - Das Click-Board entspricht dem Schaltplan `docs/datasheets/mcp2518fd-2-click-schematic-v100.pdf`.
 - Es geht zuerst um einen klassischen CAN-Bus mit 500 kBit/s. CAN FD ist nicht enthalten.
-- Der Raspberry Pi steht im selben lokalen Netz wie der Browser.
+- Portal und Browser laufen auf demselben Notebook oder im selben lokalen Netz.
 
 ## Zwei Wege
 
@@ -51,7 +51,7 @@ Ohne Gerät nicht belegbar: Funkstrecke, Durchsatz, USB am echten Chip, SPI-Zeit
 ## Grenze
 
 - Die alte Firmware (`application/`, `config/`, `mcp25xxfd_driver/`, `tests/`, Build-Skripte) bleibt unverändert.
-- Kein Flashen, kein Gerät, kein Fahrzeug, keine Einrichtung auf einem Raspberry Pi.
+- In diesem Schritt kein Flashen, kein Gerät, kein Fahrzeug, keine Einrichtung auf einem Raspberry Pi.
 - Keine Fahrzeugwerte, keine fertigen Rahmen, keine DBC-Datei für ein Fahrzeug.
 - Wiedergabe zeigt einen Mitschnitt im Portal an. Sie sendet nichts auf den Bus.
 

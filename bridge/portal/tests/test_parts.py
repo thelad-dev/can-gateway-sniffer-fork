@@ -4,10 +4,11 @@ from pathlib import Path
 
 import pytest
 
-from canportal import recording
+from canportal import links, recording
 from canportal.auth import Auth, is_local, set_password
 from canportal.bridge import Losses
 from canportal.dbc import DbcError, DbcStore
+from canportal.links import LinkError, find_board
 from canportal.protocol import Frame
 from canportal.recording import Recorder, replay
 from canportal.table import LiveTable
@@ -137,3 +138,19 @@ def test_meta_file_is_json(tmp_path):
     meta = json.loads((tmp_path / name).with_suffix(".json").read_text())
     assert (meta["source"], meta["simulated"], meta["complete"]) == ("BLE", False, True)
     assert "SIMULATION" not in name
+
+
+def test_find_board(tmp_path, monkeypatch):
+    monkeypatch.setattr(links, "SERIAL_BY_ID", tmp_path / "missing")
+    with pytest.raises(LinkError, match="Kein Board"):
+        find_board()
+    monkeypatch.setattr(links, "SERIAL_BY_ID", tmp_path)
+    (tmp_path / "usb-SEGGER_J-Link_1-if00").touch()
+    with pytest.raises(LinkError, match="Kein Board"):
+        find_board()
+    board = tmp_path / "usb-Zephyr_Project_CAN_bridge_1-if00"
+    board.touch()
+    assert find_board() == str(board)
+    (tmp_path / "usb-Zephyr_Project_CAN_bridge_2-if00").touch()
+    with pytest.raises(LinkError, match="Mehrere"):
+        find_board()

@@ -4,10 +4,12 @@ import asyncio
 import os
 import tty
 from collections.abc import Callable
+from pathlib import Path
 from typing import Protocol
 
 from .protocol import StreamDecoder, frame_stream
 
+SERIAL_BY_ID = Path("/dev/serial/by-id")
 OnMessage = Callable[[bytes], None]
 OnClosed = Callable[[str], None]
 
@@ -24,25 +26,38 @@ class Link(Protocol):
     async def close(self) -> None: ...
 
 
+def find_board() -> str:
+    """The USB port of the bridge itself, not the one of the J-Link next to it."""
+    found = sorted(SERIAL_BY_ID.glob("*CAN_bridge*"))
+    if len(found) > 1:
+        raise LinkError("Mehrere Boards gefunden, bitte eines mit --device angeben")
+    if not found:
+        raise LinkError("Kein Board mit der Firmware der CAN-Brücke am USB gefunden")
+    return str(found[0])
+
+
 class SerialLink:
-    """USB (CDC ACM), or the pseudo terminal of the simulator."""
+    """USB (CDC ACM), or the pseudo terminal of the simulator. Without a path it finds the board."""
 
     name = "USB"
 
-    def __init__(self, path: str) -> None:
+    def __init__(self, path: str | None = None) -> None:
         self._path = path
         self._fd: int | None = None
 
     async def open(self, on_message: OnMessage, on_closed: OnClosed) -> None:
+        path = self._path or find_board()
         try:
-            fd = os.open(self._path, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
+            fd = os.open(path, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
+        except PermissionError as error:
+            raise LinkError(f"{path}: kein Zugriff, meist fehlt die Gruppe dialout") from error
         except OSError as error:
-            raise LinkError(f"{self._path}: {error.strerror}") from error
+            raise LinkError(f"{path}: {error.strerror}") from error
         try:
             tty.setraw(fd)
         except (OSError, tty.error) as error:
             os.close(fd)
-            raise LinkError(f"{self._path}: keine serielle Schnittstelle") from error
+            raise LinkError(f"{path}: keine serielle Schnittstelle") from error
         self._fd = fd
         decoder = StreamDecoder()
 
@@ -131,10 +146,14 @@ class BleLink:
 
 
 def make_link(spec: str) -> Link:
-    """serial:/dev/ttyACM0 or ble:AA:BB:CC:DD:EE:FF"""
+    """auto, serial:/dev/ttyACM0 or ble:AA:BB:CC:DD:EE:FF"""
+    if spec == "auto":
+        return SerialLink()
     kind, _, target = spec.partition(":")
     if kind == "serial" and target:
         return SerialLink(target)
     if kind == "ble" and target:
         return BleLink(target)
-    raise ValueError(f"Gerät '{spec}' nicht verstanden, erwartet serial:PFAD oder ble:ADRESSE")
+    raise ValueError(
+        f"Gerät '{spec}' nicht verstanden, erwartet auto, serial:PFAD oder ble:ADRESSE"
+    )

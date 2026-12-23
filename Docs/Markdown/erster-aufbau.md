@@ -7,7 +7,7 @@ Noch ist nichts davon an echter Hardware gelaufen. Firmware, Sperre und Portal s
 ## Was gebraucht wird
 
 - DA14695 USB Development Kit (DA14695-00HQDEVKT-U) und MCP2518FD Click
-- Rechner oder Raspberry Pi mit USB
+- Linux-Notebook mit USB. Ein Raspberry Pi geht ebenso und kann später folgen
 - für Schritt 4 zwei weitere aktive CAN-Knoten, zum Beispiel zwei USB-CAN-Adapter. Mit nur einem geht es auch, siehe dort
 - Multimeter, für Schritt 6 Lötkolben
 
@@ -143,7 +143,7 @@ Meldungen kommen wieder über den J-Link. `CAN controller does not answer` darf 
 ## 3. Verbindung über USB, noch ohne Bus
 
 1. `ls /dev/serial/by-id/` zeigt neben dem J-Link einen Eintrag mit `CAN_bridge`. Fehlt er, erreicht der USB-Anschluss des Chips den Rechner nicht. Dann hier anhalten.
-2. Portal nach [bridge/portal/README.md](../../bridge/portal/README.md) starten, mit diesem Eintrag als `--device serial:...`.
+2. Portal nach [bridge/portal/README.md](../../bridge/portal/README.md) starten. Es findet das Board selbst.
 3. Erwartet: "Verbunden: USB", "Nur lesen", kein Hinweis auf eine Simulation, keine Rahmen.
 4. Eine beliebige ID in die Liste setzen und ohne den Schalter für den stummen Bus freischalten. Erwartet: Ablehnung, weil der Bus stumm ist.
 
@@ -175,8 +175,10 @@ Mit nur einem zweiten Knoten: In Schritt 5 freischalten, mit dem Schalter für d
 
 ### BLE
 
+Erst nötig, wenn das Kabel wegfallen soll. Der Hauptweg ist USB.
+
 1. Taste K1 drücken. Das öffnet das Koppeln für 60 Sekunden.
-2. Auf dem Raspberry Pi `bluetoothctl` starten, dann `scan on`, das Gerät `CAN-Bridge` suchen, `scan off`, `pair ADRESSE`.
+2. Auf dem Rechner mit dem Portal `bluetoothctl` starten, dann `scan on`, das Gerät `CAN-Bridge` suchen, `scan off`, `pair ADRESSE`.
 3. Den sechsstelligen Schlüssel eingeben, den die Firmware auf der J-Link-Schnittstelle ausgibt.
 4. Portal mit `--device ble:ADRESSE` starten.
 5. Den Versuch mit voller Last aus Schritt 4 wiederholen und die Verluste mit [funkstrecke.md](funkstrecke.md) vergleichen. `btmgmt phy` zeigt, ob der Funk 2M PHY kann.
@@ -199,5 +201,14 @@ Nur im Stand, nicht auf öffentlicher Straße und nicht während der Fahrt.
 2. Bei ausgeschaltetem Fahrzeug anschließen, erst GND, dann CANH und CANL. Polung prüfen.
 3. Nur mithören und aufzeichnen. Fahrzeug einschalten und auf Warnmeldungen achten. Erscheint eine, die vorher nicht da war: ausschalten, abklemmen.
 4. Schreiben ist ein eigener, späterer Schritt. Er setzt voraus, dass die ID, ihre Bedeutung und ihr üblicher Abstand am eigenen Fahrzeug aufgezeichnet und verstanden sind. IDs von Lenkung, Bremse, Airbag, Antrieb und Wegfahrsperre gehören nicht auf die Liste. Die Brücke kann solche IDs nicht erkennen, sie lässt genau das zu, was auf der Liste steht.
+
+### Deutung am MQB e-Golf
+
+**Ungeprüft am Fahrzeug, bis ein eigener Mitschnitt sie bestätigt.** Das Projekt [opendbc](https://github.com/commaai/opendbc) (MIT-Lizenz) pflegt mit [`vw_mqb.dbc`](https://github.com/commaai/opendbc/blob/dfc2b59919384371df3ae7fcd931f86515ea9c77/opendbc/dbc/vw_mqb.dbc) eine Beschreibung für die MQB-Plattform und führt den e-Golf 2014 bis 2020 dort als unterstützt auf. Die Datei liegt nicht in diesem Repo. Herunterladen und im Portal unter "DBC-Datei" laden, das Portal liest ihre 113 Botschaften ein.
+
+- Sie beschreibt nur einen Teil des Verkehrs. IDs ohne Bedeutung sind normal.
+- Welcher Bus des Fahrzeugs welche dieser Botschaften trägt, steht nicht darin.
+- Bestätigen heißt: stehendes Fahrzeug, eine Sache ändern, etwa Blinker, Tür oder Licht, und in der Aufzeichnung nachsehen, ob genau das passende Signal folgt.
+- Die Datei enthält auch Botschaften von Lenkung, Bremse und Airbag. Sie dient hier nur zum Lesen.
 
 Aufzeichnungen aus dem Fahrzeug können die Fahrgestellnummer und Bewegungsdaten enthalten. Nicht veröffentlichen.
