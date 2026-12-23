@@ -7,7 +7,8 @@ Noch ist nichts davon an echter Hardware gelaufen. Firmware, Sperre und Portal s
 ## Was gebraucht wird
 
 - DA14695 USB Development Kit (DA14695-00HQDEVKT-U) und MCP2518FD Click
-- Linux-Notebook mit USB. Ein Raspberry Pi geht ebenso und kann später folgen
+- zum Sichern und Flashen ein Linux-Rechner
+- für das Portal ein Notebook mit Windows 10 oder Linux. Ein Raspberry Pi kann später folgen
 - für Schritt 4 zwei weitere aktive CAN-Knoten, zum Beispiel zwei USB-CAN-Adapter. Mit nur einem geht es auch, siehe dort
 - Multimeter, für Schritt 6 Lötkolben
 
@@ -46,7 +47,7 @@ Hängen mehrere J-Links am Rechner, vor jeden Befehl die Seriennummer setzen: `e
 
 ### Sichern
 
-Die Schritte sind aus dem Quelltext von ezFlashCLI 1.0.29 abgeleitet, aber noch nicht am Board gelaufen. Schon `probe` hält das laufende Programm an und stellt den Flash-Baustein auf Vierfach-Betrieb. Der Inhalt bleibt dabei unverändert.
+Die Schritte sind aus dem Quelltext von ezFlashCLI 1.0.29 abgeleitet, aber noch nicht am Board gelaufen. Schon `probe` hält das laufende Programm an, und das Lesen stellt den Flash-Baustein auf Vierfach-Betrieb. Der Inhalt bleibt dabei unverändert.
 
 1. Baustein bestimmen:
 
@@ -142,7 +143,7 @@ Meldungen kommen wieder über den J-Link. `CAN controller does not answer` darf 
 
 ## 3. Verbindung über USB, noch ohne Bus
 
-1. `ls /dev/serial/by-id/` zeigt neben dem J-Link einen Eintrag mit `CAN_bridge`. Fehlt er, erreicht der USB-Anschluss des Chips den Rechner nicht. Dann hier anhalten.
+1. Unter Linux zeigt `ls /dev/serial/by-id/` neben dem J-Link einen Eintrag mit `CAN_bridge`. Unter Windows erscheint im Geräte-Manager unter "Anschlüsse (COM & LPT)" ein serielles USB-Gerät, dessen Hardware-ID `VID_2FE3&PID_0004` enthält. Für den J-Link keinen Treiber installieren, das Portal braucht ihn nicht. Fehlt der Anschluss, erreicht der USB-Anschluss des Chips den Rechner nicht. Dann hier anhalten.
 2. Portal nach [bridge/portal/README.md](../../bridge/portal/README.md) starten. Es findet das Board selbst.
 3. Erwartet: "Verbunden: USB", "Nur lesen", kein Hinweis auf eine Simulation, keine Rahmen.
 4. Eine beliebige ID in die Liste setzen und ohne den Schalter für den stummen Bus freischalten. Erwartet: Ablehnung, weil der Bus stumm ist.
@@ -167,11 +168,12 @@ Mit nur einem zweiten Knoten: In Schritt 5 freischalten, mit dem Schalter für d
 3. Wieder freischalten, zyklisch senden und nacheinander prüfen, dass der andere Knoten sofort oder nach höchstens etwa 2 Sekunden nichts mehr empfängt:
    - "Schreiben sperren"
    - USB-Kabel ziehen
-   - Portal beenden, auch hart mit `kill -9`
+   - Portal beenden, auch hart mit `kill -9` oder dem Task-Manager
+   - den Browser schließen. Hier dürfen es etwa 6 Sekunden sein
    - Reset am Board
 4. Danach steht das Portal jedes Mal auf "Nur lesen", nach Abbruch und Reset ist die Liste leer.
 
-**Erst wenn alle vier Fälle stimmen, geht es weiter.**
+**Erst wenn alle fünf Fälle stimmen, geht es weiter.**
 
 ### BLE
 
@@ -182,7 +184,9 @@ Erst nötig, wenn das Kabel wegfallen soll. Der Hauptweg ist USB.
 3. Den sechsstelligen Schlüssel eingeben, den die Firmware auf der J-Link-Schnittstelle ausgibt.
 4. Portal mit `--device ble:ADRESSE` starten.
 5. Den Versuch mit voller Last aus Schritt 4 wiederholen und die Verluste mit [funkstrecke.md](funkstrecke.md) vergleichen. `btmgmt phy` zeigt, ob der Funk 2M PHY kann.
-6. Die vier Fälle aus Schritt 5 wiederholen, statt des Kabels `bluetoothctl disconnect ADRESSE`.
+6. Die Fälle aus Schritt 5 wiederholen, statt des Kabels `bluetoothctl disconnect ADRESSE`.
+
+Diese Schritte gelten für Linux. Unter Windows ist BLE nicht erprobt.
 
 Es kann nur ein Rechner gekoppelt sein, ein neuer ersetzt den alten.
 

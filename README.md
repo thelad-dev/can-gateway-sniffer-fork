@@ -118,7 +118,7 @@ This needs only gcc, no SDK and no hardware. It runs the application and the CAN
 
 **CAN bridge with web portal**
 
-`bridge/` contains a second, independent firmware for the same hardware and a web portal for a Linux notebook or a Raspberry Pi. The board forwards the bus over USB or BLE, the portal shows the frames per CAN ID, decodes them with a DBC file, records them and can write frames. Nothing in it is specific to a vehicle and it does not use the SDK or the firmware described above.
+`bridge/` contains a second, independent firmware for the same hardware and a web portal for a notebook with Windows 10 or Linux. The board forwards the bus over USB or BLE, the portal shows the frames per CAN ID, decodes them with a DBC file, records them and can write frames. Nothing in it is specific to a vehicle and it does not use the SDK or the firmware described above.
 
 It always starts in listen-only mode. Writing has to be enabled in the portal for a limited time, only for the CAN IDs on a list, which is empty at first. The firmware enforces this and goes back to listen-only when the time is up, the connection breaks or the device restarts.
 

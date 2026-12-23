@@ -1,6 +1,7 @@
 """Everything that leads to a frame on the bus. The bridge has the last word on each of them."""
 
 import asyncio
+import contextlib
 import json
 import logging
 import time
@@ -31,12 +32,19 @@ MESSAGES = {
     Code.LOCK_FIRST: "Erst sperren, dann die Liste ändern",
     Code.NO_SESSION: "Keine Sitzung mit dem Gerät",
     Code.CAN_ERROR: "Der CAN-Controller meldet einen Fehler",
+    Code.TX_STUCK: (
+        "Ein früherer Rahmen kommt nicht auf den Bus. Vermutlich quittiert ihn kein anderer Knoten"
+    ),
     Code.VERSION: "Firmware und Portal sprechen verschiedene Protokollversionen",
 }
 
 
 class Refused(Exception):
     """The command had no effect, the text says why."""
+
+
+class NoAnswer(Refused):
+    """Nobody knows if the command had an effect."""
 
 
 class WriteLog:
@@ -48,11 +56,15 @@ class WriteLog:
         self.recent: deque[dict] = deque(maxlen=200)
 
     def add(self, event: str, frame: Frame | None = None, **details) -> None:
+        """Raises Refused, because without a log entry nothing goes out."""
         entry = {"time": time.time(), "event": event, **details}
         if frame:
             entry |= {"id": frame.id, "ext": frame.ext, "rtr": frame.rtr, "data": frame.data.hex()}
-        self._file.write(json.dumps(entry, ensure_ascii=False) + "\n")
-        self._file.flush()
+        try:
+            self._file.write(json.dumps(entry, ensure_ascii=False) + "\n")
+            self._file.flush()
+        except OSError as error:
+            raise Refused(f"Schreibprotokoll nicht beschreibbar: {error.strerror}") from error
         self.recent.append(entry)
 
     def close(self) -> None:
@@ -81,7 +93,7 @@ class Writer:
         try:
             code = await self._bridge.command(msg_type, payload)
         except LinkError as error:
-            raise Refused(str(error)) from error
+            raise NoAnswer(str(error)) from error
         if code != Code.OK:
             raise Refused(MESSAGES[code])
 
@@ -89,12 +101,20 @@ class Writer:
         try:
             await self._command(msg_type, payload)
         except Refused as refused:
-            self._log.add("refused", frame, reason=str(refused))
+            with contextlib.suppress(Refused):  # the reason is what counts here
+                self._log.add("refused", frame, reason=str(refused))
             raise
 
     async def set_allow(self, entries: list[tuple[int, bool, int]], client: str) -> None:
+        info = self._bridge.info
+        if info and len(entries) > info.max_ids:
+            raise Refused(f"Höchstens {info.max_ids} IDs")
         self._log.add("allow", client=client, entries=entries)
-        await self._logged(Type.ALLOW, protocol.allow_payload(entries))
+        try:
+            await self._logged(Type.ALLOW, protocol.allow_payload(entries))
+        except NoAnswer:
+            self._allow = []  # the bridge has the old or the new list
+            raise
         self._allow = [{"id": i, "ext": ext, "rate": rate} for i, ext, rate in entries]
 
     async def arm(self, seconds: int, silent_bus: bool, client: str) -> None:
@@ -107,12 +127,17 @@ class Writer:
         await self._command(Type.LOCK)
         self._log.add("lock", client=client)
 
-    async def send(self, frame: Frame, client: str, cyclic: bool = False) -> None:
-        # Written first: without a log entry nothing goes out
+    async def lock_unattended(self) -> None:
+        """Nobody is left who could stop the writing."""
         try:
-            self._log.add("request", frame, client=client, cyclic=cyclic)
-        except OSError as error:
-            raise Refused(f"Schreibprotokoll nicht beschreibbar: {error.strerror}") from error
+            await self.lock("Portal, kein Browser verbunden")
+        except Refused as error:
+            log.warning("Sperren ohne Browser: %s", error)
+        else:
+            self.cyclic_error = "Gesperrt, weil kein Browser mehr verbunden war"
+
+    async def send(self, frame: Frame, client: str, cyclic: bool = False) -> None:
+        self._log.add("request", frame, client=client, cyclic=cyclic)
         await self._logged(Type.SEND, protocol.send_payload(frame), frame)
 
     def on_frames(self, frames: list[tuple[float, Frame]]) -> None:
@@ -120,8 +145,8 @@ class Writer:
             if frame.tx:
                 try:
                     self._log.add("on_bus", frame)
-                except OSError as error:
-                    log.error("Schreibprotokoll nicht beschreibbar: %s", error)
+                except Refused as error:
+                    log.error("%s", error)
 
     # -------------------------------------------------------------- cyclic --
 
@@ -171,4 +196,7 @@ class Writer:
                     await asyncio.sleep(due - loop.time())
         except* Refused as errors:
             self.cyclic_error = f"0x{frame.id:X} angehalten: {errors.exceptions[0]}"
-            self._cyclic.pop((frame.ext, frame.id), None)
+        finally:
+            key = (frame.ext, frame.id)
+            if key in self._cyclic and self._cyclic[key][1] is asyncio.current_task():
+                del self._cyclic[key]

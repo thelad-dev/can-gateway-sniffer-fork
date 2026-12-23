@@ -8,6 +8,7 @@ dependencies = [
     "bleak>=1.0; sys_platform == 'linux'",
     "cantools>=40",
     "cobs>=1.2",
+    "pyserial>=3.5",
     "python-can>=4.5",
 ]
 

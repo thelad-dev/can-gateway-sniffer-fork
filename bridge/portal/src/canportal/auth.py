@@ -8,6 +8,7 @@ import os
 import secrets
 import time
 from pathlib import Path
+from weakref import WeakValueDictionary
 
 SESSION_S = 12 * 3600
 MIN_PASSWORD = 10
@@ -42,11 +43,11 @@ class Auth:
         salt, digest = path.read_text().strip().split(":")
         self._salt, self._digest = bytes.fromhex(salt), bytes.fromhex(digest)
         self._sessions: dict[str, float] = {}
-        self._gate = asyncio.Lock()
+        self._gates: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
 
-    async def login(self, password: str) -> str | None:
-        """One attempt at a time, a wrong one costs a second."""
-        async with self._gate:
+    async def login(self, password: str, client: str = "") -> str | None:
+        """One attempt at a time from each address, a wrong one costs a second."""
+        async with self._gates.setdefault(client, asyncio.Lock()):
             digest = await asyncio.to_thread(
                 hashlib.scrypt, password.encode(), salt=self._salt, **_SCRYPT
             )

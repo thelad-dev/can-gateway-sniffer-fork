@@ -27,16 +27,18 @@ class DbcStore:
         return sorted(p.name for p in self._folder.glob("*.dbc"))
 
     def save(self, name: str, content: bytes) -> None:
-        self._parse(content)
+        """Slow with a large file. Also selects it."""
+        database = self._parse(content)
         (self._folder / name).write_bytes(content)
-        if name == self.active:
-            self.select(name)
+        self._use(name, database)
 
     def select(self, name: str | None) -> None:
         if name is None:
             self._messages, self.active = {}, None
             return
-        database = self._parse((self._folder / name).read_bytes())
+        self._use(name, self._parse((self._folder / name).read_bytes()))
+
+    def _use(self, name: str, database: Database) -> None:
         self._messages = {(m.is_extended_frame, m.frame_id): m for m in database.messages}
         self.active = name
 

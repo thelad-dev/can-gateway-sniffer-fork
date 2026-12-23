@@ -1,10 +1,10 @@
 # Plan: CAN-Brücke mit Funkstrecke und lokalem Webportal
 
-Ziel: Ein DA14695-Board mit aufgestecktem MCP2518FD Click hängt am CAN-Bus und reicht die Rahmen an einen Rechner weiter. Hauptweg ist ein Linux-Notebook am USB-Kabel, ein Raspberry Pi und BLE bleiben möglich. Dort zeigt ein lokales Webportal den Bus live an, deutet ihn über DBC-Dateien, zeichnet auf und kann nach bewusster Freischaltung schreiben.
+Ziel: Ein DA14695-Board mit aufgestecktem MCP2518FD Click hängt am CAN-Bus und reicht die Rahmen an einen Rechner weiter. Hauptweg ist ein Notebook mit Windows 10 am USB-Kabel, Linux, ein Raspberry Pi und BLE bleiben möglich. Dort zeigt ein lokales Webportal den Bus live an, deutet ihn über DBC-Dateien, zeichnet auf und kann nach bewusster Freischaltung schreiben.
 
 ## Annahme
 
-- "ATDB" steht für das **DA14695-00HQDEVKT-U** (DA14695 USB Development Kit). Erkennbar an: schmale Platine mit USB-Stecker am Rand, zwei mikroBUS-Steckplätzen, Aufdruck "DA14695", einem J-Link-Chip von SEGGER und einer Taste K1. Das größere DA14695-00HQDEVKT-P (Pro) besteht aus Grundplatine und aufgesteckter Tochterkarte; dafür wäre ein eigenes Overlay nötig.
+- Gemeint ist das **DA14695-00HQDEVKT-U** (DA14695 USB Development Kit). Erkennbar an: schmale Platine mit USB-Stecker am Rand, zwei mikroBUS-Steckplätzen, Aufdruck "DA14695", einem J-Link-Chip von SEGGER und einer Taste K1. Das größere DA14695-00HQDEVKT-P (Pro) besteht aus Grundplatine und aufgesteckter Tochterkarte; dafür wäre ein eigenes Overlay nötig.
 - Das Click-Board entspricht dem Schaltplan `docs/datasheets/mcp2518fd-2-click-schematic-v100.pdf`.
 - Es geht zuerst um einen klassischen CAN-Bus mit 500 kBit/s. CAN FD ist nicht enthalten.
 - Portal und Browser laufen auf demselben Notebook oder im selben lokalen Netz.
@@ -14,7 +14,7 @@ Ziel: Ein DA14695-Board mit aufgestecktem MCP2518FD Click hängt am CAN-Bus und 
 1. **Eigene Zephyr-Firmware mit eigenem Protokoll (gewählt).** Dieselben Nachrichten laufen über USB und über BLE. Die Schreibsperre sitzt in der Firmware.
 2. **Fertige Firmware CANnectivity (`gs_usb`) plus SocketCAN (verworfen).** Der Raspberry Pi bekäme ohne eigenen Code eine normale `can0`-Schnittstelle, mit der auch SavvyCAN direkt arbeitet. Dagegen spricht: Jeder Prozess auf dem Raspberry Pi dürfte schreiben, eine Liste erlaubter IDs, eine Obergrenze und ein Zeitablauf in der Firmware fehlen, und BLE gibt es nicht. Wer nur mithören will, fährt mit einem USB-CAN-Adapter und SavvyCAN weiterhin am einfachsten.
 
-Übernommen werden vorhandene Bausteine, wo sie passen: Zephyr (CAN, BLE, USB, COBS), `python-can` für Mitschnittdateien, `cantools` für DBC, `bleak` für BLE, `aiohttp` für den Webteil. Mitschnitte entstehen im candump-Format, das SavvyCAN öffnen kann.
+Übernommen werden vorhandene Bausteine, wo sie passen: Zephyr (CAN, BLE, USB, COBS), `python-can` für Mitschnittdateien, `cantools` für DBC, `pyserial` für USB, `bleak` für BLE, `aiohttp` für den Webteil. Mitschnitte entstehen im candump-Format, das SavvyCAN öffnen kann.
 
 ## Befunde, die den Weg bestimmen
 
@@ -43,10 +43,11 @@ Ziel: Ein DA14695-Board mit aufgestecktem MCP2518FD Click hängt am CAN-Bus und 
 
 - `west build -b da14695_dk_usb` gelingt
 - Tests für Protokoll, Sperrlogik und GPIO-Vorsatz auf `native_sim`
+- Portal-Tests unter Windows bei GitHub Actions, mit nachgebildetem Gerät
 - Portal-Tests gegen die echte Firmware als `native_sim`-Programm mit simuliertem Bus
-- Portal im Browser, Desktop und Handy
+- Portal im Browser: Notebook mit 1366x768, Desktop und Handy
 
-Ohne Gerät nicht belegbar: Funkstrecke, Durchsatz, USB am echten Chip, SPI-Zeitverhalten, Kopplung, Verhalten am Bus.
+Ohne Gerät nicht belegbar: Funkstrecke, Durchsatz, USB am echten Chip, SPI-Zeitverhalten, Kopplung, Verhalten am Bus. Ohne Windows-Notebook: Treiber, Gerätesuche und Start per Doppelklick.
 
 ## Grenze
 

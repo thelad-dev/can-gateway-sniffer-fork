@@ -1,15 +1,21 @@
 """Ways to reach the bridge. Both carry the same messages."""
 
 import asyncio
-import os
-import tty
+import contextlib
+import sys
+import threading
 from collections.abc import Callable
-from pathlib import Path
 from typing import Protocol
+
+import serial
+from serial.tools import list_ports
 
 from .protocol import StreamDecoder, frame_stream
 
-SERIAL_BY_ID = Path("/dev/serial/by-id")
+# USB IDs of the firmware. The J-Link on the board is a serial port as well, with other IDs.
+BOARD_USB_ID = (0x2FE3, 0x0004)
+READ_TIMEOUT_S = 0.1
+WRITE_TIMEOUT_S = 0.5
 OnMessage = Callable[[bytes], None]
 OnClosed = Callable[[str], None]
 
@@ -27,75 +33,92 @@ class Link(Protocol):
 
 
 def find_board() -> str:
-    """The USB port of the bridge itself, not the one of the J-Link next to it."""
-    found = sorted(SERIAL_BY_ID.glob("*CAN_bridge*"))
+    """The serial port of the bridge itself, not the one of the J-Link next to it."""
+    found = [p.device for p in list_ports.comports() if (p.vid, p.pid) == BOARD_USB_ID]
     if len(found) > 1:
-        raise LinkError("Mehrere Boards gefunden, bitte eines mit --device angeben")
+        raise LinkError(f"Mehrere Boards gefunden: {', '.join(found)}. Eines mit --device angeben")
     if not found:
         raise LinkError("Kein Board mit der Firmware der CAN-Brücke am USB gefunden")
-    return str(found[0])
+    return found[0]
 
 
 class SerialLink:
-    """USB (CDC ACM), or the pseudo terminal of the simulator. Without a path it finds the board."""
+    """USB (CDC ACM), or the pseudo terminal of the simulator. Without a port it finds the board.
+
+    A thread reads, because Windows has no serial ports in its event loop.
+    """
 
     name = "USB"
 
-    def __init__(self, path: str | None = None) -> None:
-        self._path = path
-        self._fd: int | None = None
+    def __init__(self, port: str | None = None) -> None:
+        self._port = port
+        self._serial: serial.SerialBase | None = None
+        self._reader: threading.Thread | None = None
+        self._write_lock = asyncio.Lock()
 
     async def open(self, on_message: OnMessage, on_closed: OnClosed) -> None:
-        path = self._path or find_board()
+        port = self._port or await asyncio.to_thread(find_board)
         try:
-            fd = os.open(path, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
-        except PermissionError as error:
-            raise LinkError(f"{path}: kein Zugriff, meist fehlt die Gruppe dialout") from error
-        except OSError as error:
-            raise LinkError(f"{path}: {error.strerror}") from error
-        try:
-            tty.setraw(fd)
-        except (OSError, tty.error) as error:
-            os.close(fd)
-            raise LinkError(f"{path}: keine serielle Schnittstelle") from error
-        self._fd = fd
+            device = await asyncio.to_thread(
+                serial.serial_for_url, port, timeout=READ_TIMEOUT_S, write_timeout=WRITE_TIMEOUT_S
+            )
+        except (OSError, ValueError) as error:  # SerialException is an OSError
+            raise LinkError(f"{port} lässt sich nicht öffnen: {_reason(error)}") from error
+        self._serial = device
+        loop = asyncio.get_running_loop()
         decoder = StreamDecoder()
 
-        def readable() -> None:
-            try:
-                data = os.read(fd, 65536)
-            except BlockingIOError:
-                return
-            except OSError as error:
-                data = b""
-                reason = error.strerror or "Lesefehler"
-            else:
-                reason = "Gerät entfernt"
-            if not data:
-                asyncio.get_running_loop().remove_reader(fd)
-                on_closed(reason)
-                return
-            for message in decoder.feed(data):
-                on_message(message)
+        def received(data: bytes) -> None:
+            if self._serial is device:
+                for message in decoder.feed(data):
+                    on_message(message)
 
-        asyncio.get_running_loop().add_reader(fd, readable)
+        def lost() -> None:
+            if self._serial is device:
+                on_closed("Gerät entfernt")
+
+        def read() -> None:
+            try:
+                while self._serial is device:
+                    if data := device.read(device.in_waiting or 1):
+                        loop.call_soon_threadsafe(received, data)
+            except (OSError, TypeError, AttributeError):
+                # pyserial also raises the last two if the port is closed meanwhile
+                with contextlib.suppress(RuntimeError):  # event loop already closed
+                    loop.call_soon_threadsafe(lost)
+
+        self._reader = threading.Thread(target=read, name="serial", daemon=True)
+        self._reader.start()
 
     async def send(self, message: bytes) -> None:
-        if self._fd is None:
+        device = self._serial
+        if device is None:
             raise LinkError("Verbindung ist geschlossen")
-        data = frame_stream(message)
         try:
-            written = os.write(self._fd, data)
-        except OSError as error:
-            raise LinkError(error.strerror or "Schreibfehler") from error
-        if written != len(data):
-            raise LinkError("Gerät nimmt keine Daten an")
+            async with self._write_lock:
+                await asyncio.to_thread(device.write, frame_stream(message))
+        except serial.SerialTimeoutException as error:
+            raise LinkError("Gerät nimmt keine Daten an") from error
+        except (OSError, TypeError, AttributeError) as error:
+            raise LinkError("Gerät entfernt") from error
 
     async def close(self) -> None:
-        if self._fd is not None:
-            asyncio.get_running_loop().remove_reader(self._fd)
-            os.close(self._fd)
-            self._fd = None
+        device, self._serial = self._serial, None
+        if device is None:
+            return
+        if self._reader:
+            await asyncio.to_thread(self._reader.join, 5 * READ_TIMEOUT_S)
+        with contextlib.suppress(OSError):
+            await asyncio.to_thread(device.close)
+
+
+def _reason(error: Exception) -> str:
+    text = str(error)
+    if "PermissionError" in text or "Permission denied" in text:
+        return "kein Zugriff. Ein anderes Programm benutzt den Anschluss" + (
+            "" if sys.platform == "win32" else ", oder dem Benutzer fehlt die Gruppe dialout"
+        )
+    return text
 
 
 class BleLink:
@@ -146,7 +169,7 @@ class BleLink:
 
 
 def make_link(spec: str) -> Link:
-    """auto, serial:/dev/ttyACM0 or ble:AA:BB:CC:DD:EE:FF"""
+    """auto, serial:COM5, serial:/dev/ttyACM0 or ble:AA:BB:CC:DD:EE:FF"""
     if spec == "auto":
         return SerialLink()
     kind, _, target = spec.partition(":")
@@ -155,5 +178,5 @@ def make_link(spec: str) -> Link:
     if kind == "ble" and target:
         return BleLink(target)
     raise ValueError(
-        f"Gerät '{spec}' nicht verstanden, erwartet auto, serial:PFAD oder ble:ADRESSE"
+        f"Gerät '{spec}' nicht verstanden, erwartet auto, serial:ANSCHLUSS oder ble:ADRESSE"
     )

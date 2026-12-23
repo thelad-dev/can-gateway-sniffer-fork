@@ -1,12 +1,15 @@
+import asyncio
 import json
+import os
 import stat
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from canportal import links, recording
 from canportal.auth import Auth, is_local, set_password
-from canportal.bridge import Losses
+from canportal.bridge import Bridge, Losses
 from canportal.dbc import DbcError, DbcStore
 from canportal.links import LinkError, find_board
 from canportal.protocol import Frame
@@ -32,10 +35,9 @@ def test_table_shows_changes(tmp_path):
 
 def test_dbc(tmp_path):
     store = DbcStore(tmp_path)
-    store.save("a.dbc", DBC)
     frame = Frame(0x100, b"\x07\x64")
     assert store.decode(frame) == (None, [])
-    store.select("a.dbc")
+    store.save("a.dbc", DBC)
     assert store.decode(frame) == (
         "Beispiel_Zaehler",
         [["Zaehler", "7", ""], ["Wert", "10", "Einheit"]],
@@ -100,12 +102,20 @@ async def test_password(tmp_path):
     with pytest.raises(ValueError, match="10 Zeichen"):
         set_password(path, "kurz")
     set_password(path, "nur für den Test")
-    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    if os.name == "posix":
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600
     assert "Test" not in path.read_text()
     auth = Auth(path)
     assert await auth.login("falsch") is None
     token = await auth.login("nur für den Test")
     assert auth.valid(token)
+    # Wrong attempts from one address do not hold up another
+    wrong = [asyncio.create_task(auth.login("falsch", "10.0.0.9")) for _ in range(5)]
+    await asyncio.sleep(0)
+    async with asyncio.timeout(0.9):
+        assert await auth.login("nur für den Test", "10.0.0.8")
+    for task in wrong:
+        task.cancel()
     auth.logout(token)
     assert not auth.valid(token)
     assert not auth.valid(None)
@@ -140,17 +150,24 @@ def test_meta_file_is_json(tmp_path):
     assert "SIMULATION" not in name
 
 
-def test_find_board(tmp_path, monkeypatch):
-    monkeypatch.setattr(links, "SERIAL_BY_ID", tmp_path / "missing")
+def test_find_board(monkeypatch):
+    jlink = SimpleNamespace(device="COM3", vid=0x1366, pid=0x0105)
+    board = SimpleNamespace(device="COM5", vid=0x2FE3, pid=0x0004)
+    ports = [jlink, SimpleNamespace(device="COM1", vid=None, pid=None)]
+    monkeypatch.setattr(links.list_ports, "comports", lambda: ports)
     with pytest.raises(LinkError, match="Kein Board"):
         find_board()
-    monkeypatch.setattr(links, "SERIAL_BY_ID", tmp_path)
-    (tmp_path / "usb-SEGGER_J-Link_1-if00").touch()
-    with pytest.raises(LinkError, match="Kein Board"):
-        find_board()
-    board = tmp_path / "usb-Zephyr_Project_CAN_bridge_1-if00"
-    board.touch()
-    assert find_board() == str(board)
-    (tmp_path / "usb-Zephyr_Project_CAN_bridge_2-if00").touch()
+    ports.append(board)
+    assert find_board() == "COM5"
+    ports.append(board)
     with pytest.raises(LinkError, match="Mehrere"):
         find_board()
+
+
+def test_counters_wrap():
+    bridge = Bridge(None, lambda _: None)
+    bridge._session.position = bridge._session.dropped = 2**32 - 2
+    bridge._account(3, 1)
+    assert (bridge.losses.link, bridge.losses.firmware) == (5, 3)
+    bridge._account(1, 0)  # an older message
+    assert (bridge.losses.link, bridge.losses.firmware) == (5, 3)

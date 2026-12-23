@@ -4,7 +4,6 @@ import asyncio
 import json
 import logging
 import re
-import signal
 from dataclasses import asdict
 from pathlib import Path
 
@@ -24,7 +23,9 @@ log = logging.getLogger(__name__)
 STATIC = Path(__file__).parent / "static"
 COOKIE = "can_portal"
 PUSH_S = 0.2
-MAX_UPLOAD = 20 * 1024 * 1024
+MAX_REQUEST = 64 * 1024
+MAX_UPLOAD = 20 * 1024 * 1024  # DBC files
+UNATTENDED_S = 5
 
 BUS_STATES = ("aktiv", "Warnung", "passiv", "Bus-Off", "gestoppt")
 LOCK_REASONS = (
@@ -101,6 +102,8 @@ class Portal:
         self._clients: dict[web.WebSocketResponse, str] = {}  # with the session they belong to
         self._changed = asyncio.Event()
         self._rate = 0
+        self._attended = 0.0  # when a browser was connected last
+        self.failed = False
         self._simulated: bool | None = None  # origin of the frames in the live table
 
     def _wake(self) -> None:
@@ -110,9 +113,10 @@ class Portal:
         simulated = self.bridge.info.simulated if self.bridge.info else None
         if simulated != self._simulated:
             # Never mix made-up and real frames
+            if self._simulated is not None:
+                self.live.clear()
+                self.recorder.stop()
             self._simulated = simulated
-            self.live.clear()
-            self.recorder.stop()
         for timestamp, frame in frames:
             self.live.add(timestamp, frame)
         self.recorder.add(frames)
@@ -211,6 +215,10 @@ class Portal:
             if now - since >= 1:
                 self._rate = round((self.bridge.received - received) / (now - since))
                 received, since = self.bridge.received, now
+            if self._clients or not self.bridge.writable:
+                self._attended = now
+            elif now - self._attended > UNATTENDED_S:
+                await self.writer.lock_unattended()
             table = self.table
             key = f"{table is self.live}{table.generation}{self.dbc.active}"
             updates = table.updates()
@@ -231,7 +239,7 @@ class Portal:
             self._clients.pop(client, None)
 
     async def serve_websocket(self, request: web.Request) -> web.WebSocketResponse:
-        ws = web.WebSocketResponse(heartbeat=10)
+        ws = web.WebSocketResponse(heartbeat=4)
         await ws.prepare(request)
         table = self.table
         await ws.send_str(self._message(table, True, table.all_rows()))
@@ -303,7 +311,9 @@ async def login_page(_request: web.Request) -> web.FileResponse:
 @routes.post("/login")
 async def login(request: web.Request) -> web.Response:
     form = await request.post()
-    token = await request.app[PORTAL].auth.login(str(form.get("password", "")))
+    token = await request.app[PORTAL].auth.login(
+        str(form.get("password", "")), request.remote or ""
+    )
     if token is None:
         log.warning("Falsches Passwort von %s", request.remote)
         raise web.HTTPSeeOther("/login#falsch")
@@ -461,15 +471,15 @@ async def upload_dbc(request: web.Request) -> web.Response:
     if not re.fullmatch(r"[\w][\w .()+-]{0,100}\.dbc", name):
         raise BadInput("Dateiname: Buchstaben, Ziffern, Leerzeichen, .()+- und Endung .dbc")
     dbc = request.app[PORTAL].dbc
-    dbc.save(name, await request.read())
-    dbc.select(name)
+    content = await request.clone(client_max_size=MAX_UPLOAD).read()
+    await asyncio.to_thread(dbc.save, name, content)
     return web.json_response({})
 
 
 @routes.post("/api/dbc/select")
 async def select_dbc(request: web.Request) -> web.Response:
     dbc, name = request.app[PORTAL].dbc, (await _json(request)).get("name")
-    dbc.select(None if name is None else _file(dbc.names(), name))
+    await asyncio.to_thread(dbc.select, None if name is None else _file(dbc.names(), name))
     return web.json_response({})
 
 
@@ -484,7 +494,7 @@ async def delete_dbc(request: web.Request) -> web.Response:
 
 
 def make_app(link: Link, data: Path, auth: Auth) -> web.Application:
-    app = web.Application(middlewares=[guard], client_max_size=MAX_UPLOAD)
+    app = web.Application(middlewares=[guard], client_max_size=MAX_REQUEST)
     app[PORTAL] = portal = Portal(link, data, auth)
     app.on_response_prepare.append(security_headers)
     app.add_routes(routes)
@@ -495,7 +505,8 @@ def make_app(link: Link, data: Path, auth: Auth) -> web.Application:
             if not task.cancelled() and (error := task.exception()):
                 # Better no portal than one that shows old data
                 log.critical("Portal wird beendet", exc_info=error)
-                signal.raise_signal(signal.SIGTERM)
+                portal.failed = True
+                raise web.GracefulExit
 
         tasks = [asyncio.create_task(portal.bridge.run()), asyncio.create_task(portal.push())]
         for task in tasks:

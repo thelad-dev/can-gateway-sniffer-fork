@@ -28,6 +28,12 @@ class Losses:
     interruptions: int = 0  # lost connections; what passed by meanwhile is unknown
 
 
+def _ahead(counter: int, known: int) -> int:
+    """How far a 32-bit counter of the bridge is ahead, 0 if it is behind."""
+    distance = (counter - known) % 2**32
+    return distance if distance < 2**31 else 0
+
+
 @dataclass
 class _Session:
     position: int = 0  # frames the bridge sent and the portal accounted for
@@ -140,7 +146,10 @@ class Bridge:
         future = self._session.pending.pop(result.seq, None)
         if future and not future.done():
             future.set_result(result.code)
-        elif result.type == Type.HELLO and result.code == Code.NO_SESSION:
+        elif result.code == Code.NO_SESSION and self.info:
+            # It heard nothing for too long and has locked
+            self._on_closed("Gerät hat die Sitzung beendet")
+        elif result.code == Code.NO_SESSION and result.type == Type.HELLO:
             self._set_problem("Ein anderes Portal ist mit dem Gerät verbunden")
 
     def _handle_status(self, status: Status) -> None:
@@ -150,7 +159,7 @@ class Bridge:
         )
         self._account(status.sent, status.dropped)
         if self._session.overruns is not None:
-            self.losses.controller += max(0, status.overruns - self._session.overruns)
+            self.losses.controller += _ahead(status.overruns, self._session.overruns)
         self._session.overruns = status.overruns
         self.status = status
         if changed:
@@ -167,10 +176,12 @@ class Bridge:
         self._on_frames([(self._clock_offset + f.time_us / 1e6, f) for f in message.frames])
 
     def _account(self, sent: int, dropped: int) -> None:
-        self.losses.link += max(0, sent - self._session.position)
-        self._session.position = max(sent, self._session.position)
-        self.losses.firmware += max(0, dropped - self._session.dropped)
-        self._session.dropped = max(dropped, self._session.dropped)
+        missing = _ahead(sent, self._session.position)
+        self.losses.link += missing
+        self._session.position += missing
+        missing = _ahead(dropped, self._session.dropped)
+        self.losses.firmware += missing
+        self._session.dropped += missing
 
     # ------------------------------------------------------------ commands --
 

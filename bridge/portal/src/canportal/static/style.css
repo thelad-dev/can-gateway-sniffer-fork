@@ -151,6 +151,14 @@ dialog p { margin: 0.75rem 0 1.25rem; white-space: pre-line; overflow-wrap: anyw
   .layout { grid-template-columns: minmax(0, 1fr); }
 }
 
+/* Notebook with 768 lines: more rows without scrolling */
+@media (min-width: 641px) and (max-height: 800px) {
+  .banner { margin-top: 0.5rem; padding-block: 0.35rem; }
+  .card { padding: 0.75rem 1rem; }
+  .filter { display: flex; align-items: center; gap: 0.6rem; }
+  th, td { padding-block: 0.15rem; }
+}
+
 @media (max-width: 640px) {
   .card { padding: 1rem; }
   .filter { width: 100%; }
